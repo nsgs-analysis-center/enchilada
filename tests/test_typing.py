@@ -20,7 +20,7 @@ from dataclasses import dataclass
 import numpy as np
 from typing import Any, assert_type
 from enchilada import (
-    Block, L1Data, Covariance, BlockState, Wheel, WDMGrid, Grid,
+    AnyCovariance, Block, L1Data, Covariance, BlockState, Wheel, WDMGrid, Grid,
     FixedNoiseBlock, L2Data, transform,
 )
 from enchilada.testing import EchoBlock, check_block
@@ -72,7 +72,7 @@ class SampleOnly:
 
     def sample(
         self, conditional_residual: L1Data,
-        covariance: Covariance | None,
+        covariance: AnyCovariance | None,
         current_block_state: BlockState, *, rng: np.random.Generator,
     ) -> BlockState:
         return current_block_state
@@ -84,7 +84,7 @@ class RoleLess:
 
     def initial_sample(
         self, conditional_residual: L1Data,
-        covariance: Covariance | None, *, rng: np.random.Generator,
+        covariance: AnyCovariance | None, *, rng: np.random.Generator,
     ) -> BlockState:
         return BlockState()
 
@@ -95,7 +95,7 @@ class RoleLess:
 
     def sample(
         self, conditional_residual: L1Data,
-        covariance: Covariance | None,
+        covariance: AnyCovariance | None,
         current_block_state: BlockState, *, rng: np.random.Generator,
     ) -> BlockState:
         return current_block_state
@@ -108,13 +108,13 @@ class NoRebuild:
 
     def initial_sample(
         self, conditional_residual: L1Data,
-        covariance: Covariance | None, *, rng: np.random.Generator,
+        covariance: AnyCovariance | None, *, rng: np.random.Generator,
     ) -> BlockState:
         return BlockState()
 
     def sample(
         self, conditional_residual: L1Data,
-        covariance: Covariance | None,
+        covariance: AnyCovariance | None,
         current_block_state: BlockState, *, rng: np.random.Generator,
     ) -> BlockState:
         return current_block_state
@@ -128,7 +128,7 @@ class FrozenBlock:
 
     def initial_sample(
         self, conditional_residual: L1Data,
-        covariance: Covariance | None, *, rng: np.random.Generator,
+        covariance: AnyCovariance | None, *, rng: np.random.Generator,
     ) -> BlockState:
         return BlockState()
 
@@ -139,7 +139,7 @@ class FrozenBlock:
 
     def sample(
         self, conditional_residual: L1Data,
-        covariance: Covariance | None,
+        covariance: AnyCovariance | None,
         current_block_state: BlockState, *, rng: np.random.Generator,
     ) -> BlockState:
         return current_block_state
@@ -155,7 +155,7 @@ class ExplicitBlock(Block):
 
     def initial_sample(
         self, conditional_residual: L1Data,
-        covariance: Covariance | None, *, rng: np.random.Generator,
+        covariance: AnyCovariance | None, *, rng: np.random.Generator,
     ) -> BlockState:
         return BlockState()
 
@@ -166,7 +166,7 @@ class ExplicitBlock(Block):
 
     def sample(
         self, conditional_residual: L1Data,
-        covariance: Covariance | None,
+        covariance: AnyCovariance | None,
         current_block_state: BlockState, *, rng: np.random.Generator,
     ) -> BlockState:
         return current_block_state

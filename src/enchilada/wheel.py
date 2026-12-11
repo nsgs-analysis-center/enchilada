@@ -15,6 +15,7 @@ from enchilada.block import ROLES as ROLES
 from enchilada.block import Block
 from enchilada.block import Role as Role
 from enchilada.block_state import BlockState, check_on_grid
+from enchilada.block_tridiagonal import AnyCovariance
 from enchilada.covariance import Covariance
 from enchilada.data import L1Data
 from enchilada.domains import Grid, resolve_wdm_grid
@@ -62,13 +63,15 @@ class Wheel:
 
     A block is served on the grid it asks for at `add`: its residual and
     current state by exact data transforms, the covariance it receives by
-    `transform(covariance, ...)`, which reads every covariance as a diagonal
+    `transform(covariance, ...)`, which reads a `Covariance` as a diagonal
     spectral model (see `transform`). A template it returns is transformed
     onto the home grid and a covariance it returns is translated onto the home
     grid before entering the sums; the ledger keeps the covariance as
     published. A block on the home grid pays no transform. The diagonal
     approximation behind the covariance translation is the user's to assess;
-    Wheel does not restrict grid choices on its account.
+    Wheel does not restrict grid choices on its account. Once a noise block
+    publishes a `BlockTridiagonalCovariance`, so is the noise sum; blocks share
+    it read-only.
 
     Registration calls the block's `initial_sample` with the residual of the
     blocks registered so far on the block's grid, the covariance its role
@@ -229,7 +232,7 @@ class Wheel:
         return self._on_grid(self._working_residual, self._arrival_data.grid)
 
     @property
-    def covariance(self) -> Covariance | None:
+    def covariance(self) -> AnyCovariance | None:
         """The sum over every noise block's covariance, on the home grid.
 
         An independent copy; None until a noise block has published.
@@ -237,8 +240,8 @@ class Wheel:
         total = self._noise_sum.total
         if total is None:
             return None
-        # Leaves were validated at adoption and sums were built by
-        # Covariance.__add__ through the constructor: restore unvalidated.
+        # Leaves were validated at adoption and sums were built through the
+        # constructor: restore unvalidated.
         return deepcopy(total)
 
     @property
@@ -406,7 +409,7 @@ class Wheel:
 
     def _block_inputs(
         self, block_name: str, block_grid: Grid, *, role: Role, registered: bool
-    ) -> tuple[L1Data, Covariance | None]:
+    ) -> tuple[L1Data, AnyCovariance | None]:
         """Conditional residual on the block's grid, and the covariance its role gets.
 
         A registered block's residual leaves its own signal in; a block being
@@ -645,9 +648,11 @@ class Wheel:
                     f"{block_name}.{source_method_name} must return a covariance "
                     f"because {block_name!r} declares role 'noise'"
                 )
-            # Revalidate: callers can edit arrays inside a frozen dataclass.
-            # Unbound call: copy without trusting a subclass's overridden methods.
-            candidate_covariance = Covariance.copy(candidate_block_state.covariance)
+            candidate_covariance = candidate_block_state.covariance
+            if isinstance(candidate_covariance, Covariance):
+                # Revalidate: callers can edit arrays inside a frozen dataclass.
+                # Unbound call: copy without trusting a subclass's overridden methods.
+                candidate_covariance = Covariance.copy(candidate_covariance)
             if candidate_covariance.channel_names != tuple(home.channel_names):
                 raise ValueError(
                     f"{block_name}.{source_method_name} covariance channel_names "

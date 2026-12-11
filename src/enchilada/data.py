@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Never
 import numpy as np
 
 from enchilada.block_state import BlockState, check_on_grid, check_rfft_endpoints
-from enchilada.covariance import Covariance
+from enchilada.block_tridiagonal import AnyCovariance
 from enchilada.domains import DOMAINS, Grid, WDMGrid, check_wdm_coefficients
 from enchilada.orbits import Orbit
 
@@ -445,7 +445,7 @@ class L1Data:
         self,
         template: dict[str, np.ndarray] | None = None,
         *,
-        covariance: Covariance | None = None,
+        covariance: AnyCovariance | None = None,
         parameters: dict[str, Any] | None = None,
     ) -> BlockState:
         """Build a `BlockState` and validate its signal against this grid.

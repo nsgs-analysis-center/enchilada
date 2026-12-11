@@ -181,7 +181,8 @@ Implement the `Block` protocol:
   operations. The simplest block ends `initial_sample` and `sample` by calling
   it. `check_block` and `L2Data` call it; the Wheel never does during sampling.
 
-`conditional_residual` is an `L1Data`; `covariance` is a `Covariance` on the same
+`conditional_residual` is an `L1Data`; `covariance` is a `Covariance` (or a
+[`BlockTridiagonalCovariance`](#block-tridiagonal-noise)) on the same
 grid as `conditional_residual`, or `None`: a signal block receives the sum over
 every noise block, a noise block the sum over the *other* noise blocks (its own
 last publication is on `current_block_state.covariance`); and
@@ -696,6 +697,51 @@ wheel.add(wdm_block, data_domain="wdm")  # served on the home grid itself
 
 The [translation notebook](examples/domain_translation.ipynb) walks through the
 same API with plots, round-trip checks, and blocks using different domains.
+
+## Block-tridiagonal noise
+
+A `Covariance` treats the cells of a WDM grid as independent of one another. A
+noise block registered on a WDM grid may publish a `BlockTridiagonalCovariance`
+instead, which also holds the covariance of any two cells in the same frequency
+band or in neighbouring ones, for every pair of channels. Stationary noise has
+exactly this form, complex cross terms included; slowly varying noise has it
+closely.
+
+```python
+from enchilada import BlockTridiagonalCovariance, FixedNoiseBlock
+
+# spectrum: a Covariance on a frequency grid
+noise = BlockTridiagonalCovariance.stationary(spectrum, num_frequency_divisions=32)
+wheel.add(FixedNoiseBlock("instrument", noise), data_domain="wdm")
+```
+
+For other noise, `BlockTridiagonalCovariance.from_bands` takes dense matrices one
+band at a time. The noise sum is block-tridiagonal as soon as one term is. Blocks
+on a WDM grid then receive a `BlockTridiagonalCovariance`, shared and read-only;
+`covariance.to_diagonal()` turns either kind into a `Covariance`. Blocks on a time
+or frequency grid always receive a `Covariance`. **A likelihood that uses the
+off-diagonal terms is yours to write.**
+
+Bands run from 0 (DC) to `Nf` (Nyquist). With band `m`'s coefficients listed
+channel by channel,
+
+```python
+cells = residual.wdm_grid.band_index(m)
+w_m = np.concatenate([residual.channel_data[ch][cells] for ch in noise.channel_names])
+```
+
+`noise.same_band[m]` is the covariance of `w_m` with itself and
+`noise.next_band[m]` that of `w_m` with `w_{m+1}`, as `scipy.sparse.csr_array`s.
+
+Correlations at or below `cutoff` (default 1e-8) are not stored. Too large a cutoff
+makes the matrix lose positive definiteness, which enchilada does not check, and
+gives a block on a frequency grid wrong variances at exact TDI nulls. At the default,
+stationary TDI 2.0 noise in X, Y, Z on 4096 x 256 cells takes 9 GB, against 39 GB
+dense.
+
+Register the noise block on the home grid. Anywhere else its covariance is
+translated at every publication, and a block off the home grid has the noise sum
+translated at every visit: one to two minutes at that size, or seconds to time.
 
 ## Conventions and consistency checking
 

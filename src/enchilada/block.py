@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 import numpy as np
 
 from enchilada.block_state import BlockState
-from enchilada.covariance import Covariance
+from enchilada.block_tridiagonal import AnyCovariance
 from enchilada.data import L1Data
 
 Role = Literal["signal", "noise"]
@@ -33,14 +33,14 @@ class Block(Protocol):
 
     `conditional_residual` is the observed data minus every OTHER block's current
     signal; this block's signal is still present. The block does not perform
-    cross-block subtraction or add-back. `covariance` is a `Covariance` on the
-    same grid as `conditional_residual`, or None: for a signal block the sum
+    cross-block subtraction or add-back. `covariance` is a `Covariance` (or, on
+    a WDM grid when a noise block publishes one, a `BlockTridiagonalCovariance`)
+    on the same grid as `conditional_residual`, or None: for a signal block the sum
     over every noise block, for a noise block the sum over the other noise
     blocks (its own last publication is on `current_block_state.covariance`).
     Wheel keeps the campaign on a WDM home grid and brings these inputs to the
     block's grid: the data by exact transforms, the covariance by
-    `transform(covariance, ...)`, which treats every covariance as diagonal in
-    its grid index.
+    `transform(covariance, ...)`.
 
     Signal and noise blocks share this interface; `role` says which one a
     block is. A signal block publishes a template (None means zero
@@ -83,7 +83,7 @@ class Block(Protocol):
     def initial_sample(
         self,
         conditional_residual: L1Data,
-        covariance: Covariance | None,
+        covariance: AnyCovariance | None,
         *,
         rng: np.random.Generator,
     ) -> BlockState:
@@ -93,7 +93,7 @@ class Block(Protocol):
     def sample(
         self,
         conditional_residual: L1Data,
-        covariance: Covariance | None,
+        covariance: AnyCovariance | None,
         current_block_state: BlockState,
         *,
         rng: np.random.Generator,

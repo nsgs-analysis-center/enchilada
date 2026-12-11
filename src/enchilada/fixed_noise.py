@@ -6,6 +6,7 @@ from typing import Any
 import numpy as np
 
 from enchilada.block_state import BlockState
+from enchilada.block_tridiagonal import AnyCovariance, BlockTridiagonalCovariance
 from enchilada.covariance import Covariance
 from enchilada.data import L1Data
 
@@ -25,15 +26,17 @@ class FixedNoiseBlock:
 
     role = "noise"
 
-    def __init__(self, name: str, covariance: Covariance) -> None:
-        if not isinstance(covariance, Covariance):
+    def __init__(self, name: str, covariance: AnyCovariance) -> None:
+        if isinstance(covariance, Covariance):
+            # Unbound call: copy without trusting a subclass's overridden methods.
+            covariance = Covariance.copy(covariance)
+        elif not isinstance(covariance, BlockTridiagonalCovariance):
             raise TypeError(
                 "FixedNoiseBlock covariance must be a Covariance, got "
                 f"{type(covariance).__name__}"
             )
         self.name = name
-        # Unbound call: copy without trusting a subclass's overridden methods.
-        self._covariance = Covariance.copy(covariance)
+        self._covariance = covariance
 
     def _publish(self) -> BlockState:
         # deepcopy restores a validated Covariance read-only without revalidating.
@@ -42,7 +45,7 @@ class FixedNoiseBlock:
     def initial_sample(
         self,
         conditional_residual: L1Data,
-        covariance: Covariance | None,
+        covariance: AnyCovariance | None,
         *,
         rng: np.random.Generator,
     ) -> BlockState:
@@ -58,7 +61,7 @@ class FixedNoiseBlock:
     def sample(
         self,
         conditional_residual: L1Data,
-        covariance: Covariance | None,
+        covariance: AnyCovariance | None,
         current_block_state: BlockState,
         *,
         rng: np.random.Generator,

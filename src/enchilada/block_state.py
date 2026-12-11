@@ -5,7 +5,7 @@ from typing import Any
 
 import numpy as np
 
-from enchilada.covariance import Covariance
+from enchilada.block_tridiagonal import AnyCovariance
 from enchilada.domains import WDMGrid, check_wdm_coefficients
 
 
@@ -38,7 +38,7 @@ class BlockState:
     """
 
     template: dict[str, np.ndarray] | None = None
-    covariance: Covariance | None = None
+    covariance: AnyCovariance | None = None
     parameters: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -60,12 +60,12 @@ class BlockState:
                         f"BlockState.template[{ch!r}] has "
                         f"dtype {arr.dtype}; a signal must be floating or complex"
                     )
-        if self.covariance is not None and not isinstance(self.covariance, Covariance):
+        if not isinstance(self.covariance, AnyCovariance | None):
             raise TypeError("BlockState.covariance must be a Covariance or None")
         if not isinstance(self.parameters, dict):
             raise TypeError("BlockState.parameters must be a dict")
 
-    def with_covariance(self, covariance: Covariance) -> "BlockState":
+    def with_covariance(self, covariance: AnyCovariance) -> "BlockState":
         """Return a shallow replacement with the supplied covariance.
 
         Other fields remain shared. Publication occurs only when Wheel adopts

@@ -41,7 +41,7 @@ import numpy as np
 
 from enchilada.block import ROLES, Block, Role
 from enchilada.block_state import BlockState, check_on_grid
-from enchilada.covariance import Covariance
+from enchilada.block_tridiagonal import AnyCovariance
 from enchilada.data import L1Data
 from enchilada.domains import Grid, WDMGrid
 from enchilada.translation import _data_on_grid, _state_on_grid, transform
@@ -941,7 +941,7 @@ class L2Data:
 
     @staticmethod
     def _check_covariance(
-        label: str, covariance: Covariance, reference: L1Data, grid: Grid, step: int
+        label: str, covariance: AnyCovariance, reference: L1Data, grid: Grid, step: int
     ) -> None:
         """The Wheel's covariance checks: channel names and the block's grid."""
         if covariance.channel_names != tuple(reference.channel_names):
@@ -1015,7 +1015,7 @@ class L2Data:
             )
         return {name: named[name] for name in needed}
 
-    def covariance(self, step: int, blocks: Iterable[Block]) -> Covariance | None:
+    def covariance(self, step: int, blocks: Iterable[Block]) -> AnyCovariance | None:
         """The sum of the noise blocks' covariances at `step`, on the home grid.
 
         Each rebuilt covariance is translated onto the home grid with
@@ -1029,10 +1029,10 @@ class L2Data:
         self._check_known(named)
         needed = self._required("covariance", "noise", resolved, named)
         home_grid = self.home_grid
-        total: Covariance | None = None
+        total: AnyCovariance | None = None
         for name, state in self._rebuild(resolved, needed).items():
             # A noise rebuild always carries one: `_check_role` enforced it.
-            covariance = cast(Covariance, state.covariance)
+            covariance = cast(AnyCovariance, state.covariance)
             if covariance.grid != home_grid:
                 try:
                     covariance = transform(

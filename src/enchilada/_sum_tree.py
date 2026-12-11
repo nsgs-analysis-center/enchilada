@@ -11,10 +11,10 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from enchilada.covariance import Covariance
+from enchilada.block_tridiagonal import AnyCovariance
 
 Signal = dict[str, np.ndarray] | None
-Noise = Covariance | None
+Noise = AnyCovariance | None
 
 
 def _combine_signals(left: Signal, right: Signal) -> Signal:
@@ -135,8 +135,8 @@ class SignalSum:
 class NoiseSum:
     """A private aggregate of noise blocks' covariances by registration position.
 
-    Every leaf is a validated Covariance on one grid with one channel order;
-    Wheel guarantees that before storing one, so `Covariance.__add__` never
+    Every leaf is a validated covariance on one grid with one channel order;
+    Wheel guarantees that before storing one, so `+` never
     refuses a sum here for a grid or channel mismatch; only a non-finite total
     can.
     """

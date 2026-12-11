@@ -1,4 +1,4 @@
-"""Block-tridiagonal covariances: the class and its numerics.
+"""Block-tridiagonal covariances: the class, its numerics and a campaign with one.
 
 The numerics are compared with dense matrices of a short record. A dense matrix
 here is (K N, K N): channel by channel, then in time order or, on a WDM grid, in
@@ -13,13 +13,19 @@ from domania.wilson.grid import cells
 from domania.wilson.matrix import build_W
 from scipy.sparse import csr_array
 
+from conftest import white_covariance
 from enchilada import (
+    BlockState,
     BlockTridiagonalCovariance,
     Covariance,
+    FixedNoiseBlock,
     Grid,
+    L2Data,
     WDMGrid,
+    Wheel,
     transform,
 )
+from enchilada.testing import check_block
 
 N, FS = 256, 0.5
 SHAPES = [(8, 32), (32, 8), (2, 128)]
@@ -340,3 +346,109 @@ def test_from_bands_refuses_a_nan_off_the_diagonal(cell):
     matrix[cell] = np.nan
     with pytest.raises(ValueError, match="finite"):
         from_dense(matrix, (8, 32))
+
+
+# ---- in a campaign ------------------------------------------------------------
+
+NF, OTHER_NF = 8, 4  # home-grid rows for the 64-sample `observed`, and another's
+
+
+def noise_on(observed, nf=NF, level=1.0):
+    grid = transform(observed, "frequency").grid
+    c = level * spectra(3, observed.num_time_samples)
+    return BlockTridiagonalCovariance.stationary(
+        Covariance(c, channel_names=observed.channel_names, grid=grid),
+        num_frequency_divisions=nf,
+        cutoff=0.0,
+    )
+
+
+class Reader:
+    """A signal block that records the covariance it receives."""
+
+    role = "signal"
+
+    def __init__(self, name):
+        self.name, self.received = name, []
+
+    def state_from_parameters(self, parameters, reference_data):
+        return BlockState()
+
+    def initial_sample(self, conditional_residual, covariance, *, rng):
+        assert covariance.grid == conditional_residual.grid
+        self.received.append(covariance)
+        return BlockState()
+
+    def sample(self, conditional_residual, covariance, current_block_state, *, rng):
+        return self.initial_sample(conditional_residual, covariance, rng=rng)
+
+
+def test_each_block_receives_the_noise_on_its_own_grid(observed):
+    noise, floor = noise_on(observed), white_covariance(observed, 0.5)
+    home = Reader("home")
+    other, frequency, time = Reader("other"), Reader("frequency"), Reader("time")
+    wheel = Wheel(observed, num_frequency_divisions=NF)
+    wheel.add(FixedNoiseBlock("coloured", noise), data_domain="wdm")
+    assert wheel.covariance is noise
+    wheel.add(FixedNoiseBlock("white", floor))
+    wheel.add(home, data_domain="wdm")
+    wheel.add(other, data_domain="wdm", num_frequency_divisions=OTHER_NF)
+    wheel.add(frequency, data_domain="frequency")
+    wheel.add(time, data_domain="time")
+    wheel.run(1)
+    total = noise + transform(floor, "wdm", num_frequency_divisions=NF)
+    np.testing.assert_allclose(dense(home.received[-1]), dense(total), rtol=1e-14)
+    moved = transform(total, "wdm", num_frequency_divisions=OTHER_NF)
+    np.testing.assert_allclose(dense(other.received[-1]), dense(moved), atol=1e-14)
+    for reader in (frequency, time):
+        expected = transform(total, reader.name)
+        assert type(reader.received[-1]) is Covariance
+        np.testing.assert_allclose(
+            reader.received[-1].blocks, expected.blocks, rtol=1e-12
+        )
+
+
+def test_a_noise_block_off_the_home_grid_is_translated_onto_it(observed):
+    noise = noise_on(observed, OTHER_NF)
+    wheel = Wheel(observed, num_frequency_divisions=NF)
+    with pytest.raises(ValueError, match="the block is registered on grid"):
+        wheel.add(FixedNoiseBlock("noise", noise))  # the observation's time grid
+    wheel.add(
+        FixedNoiseBlock("noise", noise),
+        data_domain="wdm",
+        num_frequency_divisions=OTHER_NF,
+    )
+    assert wheel.ledger["noise"].covariance is noise
+    assert_close(dense(wheel.covariance), dense(noise_on(observed)))
+
+
+def test_check_block_compares_a_rebuilt_one(observed):
+    class Drifting(FixedNoiseBlock):
+        rebuild = None
+
+        def state_from_parameters(self, parameters, reference_data):
+            return BlockState(covariance=self.rebuild)
+
+    home = transform(observed, "wdm", num_frequency_divisions=NF)
+    block = Drifting("noise", noise_on(observed))
+    block.rebuild = noise_on(observed)
+    check_block(block, home)
+    for wrong in (noise_on(observed, level=1.1), noise_on(observed).to_diagonal()):
+        block.rebuild = wrong
+        with pytest.raises(ValueError, match="must determine the covariance"):
+            check_block(block, home)
+
+
+def test_a_campaign_file_rebuilds_the_sum(observed, tmp_path):
+    path = tmp_path / "campaign.h5"
+    blocks = [
+        FixedNoiseBlock("home", noise_on(observed)),
+        FixedNoiseBlock("other", noise_on(observed, OTHER_NF)),
+    ]
+    with Wheel(observed, num_frequency_divisions=NF, output_path=path) as wheel:
+        wheel.add(blocks[0], data_domain="wdm")
+        wheel.add(blocks[1], data_domain="wdm", num_frequency_divisions=OTHER_NF)
+        wheel.run(1)
+        expected = dense(wheel.covariance)
+    with L2Data.open(path) as recorded:
+        np.testing.assert_array_equal(dense(recorded.covariance(1, blocks)), expected)

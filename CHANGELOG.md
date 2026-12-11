@@ -105,6 +105,10 @@ All notable changes to enchilada are documented here. The format follows
   on the home grid as in the ledger, the noise sum on the home grid as
   `wheel.covariance`, and the residual formed on the home grid and returned on
   the observation grid as `wheel.working_residual`.
+- `BlockTridiagonalCovariance`: sparse noise covariance on a WDM grid between
+  cells of the same or neighbouring frequency bands, for every pair of channels.
+  A noise block may publish one; it adds to a `Covariance`, and `transform` takes
+  it to other grids. `to_diagonal()` turns either kind into a `Covariance`.
 - The examples (`toy_fit.py` via `run_toy_fit(output_path=...)`,
   `noise_floor.py`, the Block authoring tutorial, `forge/wheel.ipynb`) record
   their campaigns and read chains back from the file;
@@ -118,6 +122,8 @@ All notable changes to enchilada are documented here. The format follows
   ('signal' or 'noise'), initial_sample(conditional_residual, covariance, *,
   rng), sample(conditional_residual, covariance, current_block_state, *, rng)
   and state_from_parameters(parameters, reference_data).`
+- **Breaking for static checkers:** a `Block` takes `covariance: AnyCovariance |
+  None`, so a block annotated `Covariance | None` no longer matches the protocol.
 - **Breaking:** h5py is a core dependency (the Wheel writes HDF5), so Mojito
   loading and `NumericOrbit.from_hdf5` need no extra.
 - **Breaking:** the core depends on `numpy>=2.1`, `scipy>=1.14.1` and

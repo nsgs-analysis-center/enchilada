@@ -9,7 +9,7 @@ import numpy as np
 
 from enchilada.block import Block
 from enchilada.block_state import BlockState, check_on_grid
-from enchilada.covariance import Covariance
+from enchilada.block_tridiagonal import AnyCovariance
 from enchilada.data import L1Data
 from enchilada.domains import Grid
 from enchilada.l2 import STORED_DTYPES
@@ -43,7 +43,7 @@ class EchoBlock:
     def initial_sample(
         self,
         conditional_residual: L1Data,
-        covariance: Covariance | None,
+        covariance: AnyCovariance | None,
         *,
         rng: np.random.Generator,
     ) -> BlockState:
@@ -59,7 +59,7 @@ class EchoBlock:
     def sample(
         self,
         conditional_residual: L1Data,
-        covariance: Covariance | None,
+        covariance: AnyCovariance | None,
         current_block_state: BlockState,
         *,
         rng: np.random.Generator,
@@ -204,7 +204,9 @@ def _check_round_trip(
                 f"{prefix}: grid {noise_again.grid} differs from the published "
                 f"{noise.grid}"
             )
-        if not _covariance_close(noise_again.blocks, noise.blocks):
+        if type(noise_again) is not type(noise) or not _covariance_close(
+            noise_again.to_diagonal().blocks, noise.to_diagonal().blocks
+        ):
             raise ValueError(f"{prefix}: parameters must determine the covariance")
 
 
