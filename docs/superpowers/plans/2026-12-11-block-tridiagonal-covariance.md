@@ -61,7 +61,7 @@ $PY -m mypy --config-file pyproject.toml
 
 ### Taking the code from this document
 
-Every code block below was run in a copy of this branch. Each is preceded by a marker such as `<!-- 1a: tests/dense_wdm.py -->`. A `python` block is a whole new file; a `diff` block is a patch. Save this once, then pass it the markers a step names:
+Every code block below was run in a copy of this branch. Each is preceded by a marker such as `<!-- 1a: tests/dense_wdm.py -->`. A `python` block is a whole new file; a `diff` block is a patch. Save this, then pass it the markers a step names. `$TMPDIR` can differ between sessions and subagents, so save it again wherever `$TMPDIR/take.py` is missing:
 
 ```bash
 cat > $TMPDIR/take.py <<'END'
@@ -107,7 +107,7 @@ END
 - [ ] Sums of every combination in both orders match dense sums; mismatched grids, channel orders and types are refused; `Covariance + Covariance` is unchanged
 - [ ] `WDMGrid.band_index(m)` agrees with domania's cell layout for every band
 
-**Verify:** `$PY -m pytest -q -p no:cacheprovider tests/test_block_tridiagonal.py tests/test_typing.py` → all pass
+**Verify:** `PYTHONPATH=$PWD/src MYPYPATH=$PWD/src MPLBACKEND=Agg MPLCONFIGDIR=$TMPDIR/mpl /Users/aaron/Documents/lisa/enchilada/.venv/bin/python -m pytest -q -p no:cacheprovider tests/test_block_tridiagonal.py tests/test_typing.py` → all pass
 
 **Steps:**
 
@@ -1292,7 +1292,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - [ ] The entries kept are exactly those whose correlation exceeds the cutoff
 - [ ] A spectrum that is not a `Covariance` on a frequency grid, and bad division counts or cutoffs, raise
 
-**Verify:** `$PY -m pytest -q -p no:cacheprovider tests/test_wdm_bands.py` → all pass
+**Verify:** `PYTHONPATH=$PWD/src MYPYPATH=$PWD/src MPLBACKEND=Agg MPLCONFIGDIR=$TMPDIR/mpl /Users/aaron/Documents/lisa/enchilada/.venv/bin/python -m pytest -q -p no:cacheprovider tests/test_wdm_bands.py` → all pass
 
 **Steps:**
 
@@ -1699,7 +1699,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - [ ] A translation between WDM grids applies its source's cutoff; a cutoff too large for the spectrum raises an error that names it
 - [ ] The same grid in and out returns the same object; the channel order survives
 
-**Verify:** `$PY -m pytest -q -p no:cacheprovider tests/test_wdm_bands.py tests/test_translation.py` → all pass
+**Verify:** `PYTHONPATH=$PWD/src MYPYPATH=$PWD/src MPLBACKEND=Agg MPLCONFIGDIR=$TMPDIR/mpl /Users/aaron/Documents/lisa/enchilada/.venv/bin/python -m pytest -q -p no:cacheprovider tests/test_wdm_bands.py tests/test_translation.py` → all pass
 
 **Steps:**
 
@@ -1919,7 +1919,7 @@ $PY $TMPDIR/take.py 3c 3d
 <!-- 3c: src/enchilada/_wdm_bands.py -->
 ````diff
 diff --git a/src/enchilada/_wdm_bands.py b/src/enchilada/_wdm_bands.py
-index a9897e0..0df8b5d 100644
+index a9897e0..23a6404 100644
 --- a/src/enchilada/_wdm_bands.py
 +++ b/src/enchilada/_wdm_bands.py
 @@ -16,6 +16,8 @@ cells of one band in channel a with the n' cells of another in channel b. Only
@@ -1978,7 +1978,7 @@ index a9897e0..0df8b5d 100644
  def stationary_matrices(
      grid: Grid, spectrum: np.ndarray, cutoff: float
  ) -> tuple[tuple[csr_array, ...], tuple[csr_array, ...]]:
-@@ -152,3 +180,123 @@ def stationary_matrices(
+@@ -152,3 +180,127 @@ def stationary_matrices(
          if band > 0:
              next_band.append(matrix(band - 1, band, entries(band - 1, band)))
      return tuple(same_band), tuple(next_band)
@@ -2091,12 +2091,16 @@ index a9897e0..0df8b5d 100644
 +                (left @ right.conj().T, k[:, None] - other_k),
 +                (left @ right.T, k[:, None] + other_k),
 +            ):
-+                where = (frequency % n).ravel()
++                # The pair reaches fewer than n frequencies: sum over those alone.
++                first = frequency.min()
++                where = (frequency - first).ravel()
++                reached = np.arange(first, frequency.max() + 1) % n
 +                for a in range(num_channels):
 +                    for b in range(a, num_channels):
 +                        values = moment[a, b].ravel()
-+                        moments[a, b] += np.bincount(where, values.real, n)
-+                        moments[a, b] += 1j * np.bincount(where, values.imag, n)
++                        moments[a, b, reached] += np.bincount(
++                            where, values.real
++                        ) + 1j * np.bincount(where, values.imag)
 +    out = np.fft.ifft(moments, axis=-1).real / (2 * n)
 +    for a in range(num_channels):
 +        for b in range(a):
@@ -2282,7 +2286,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - [ ] With every piece of the new code patched to raise, an all-diagonal campaign runs on all three domains
 - [ ] `check_block` and `L2Data` work with a block-tridiagonal noise block; a rebuild that differs, or is of the other kind, is refused
 
-**Verify:** `$PY -m pytest -q -p no:cacheprovider tests/test_wheel_block_tridiagonal.py tests/test_fixed_noise.py tests/test_typing.py` → all pass
+**Verify:** `PYTHONPATH=$PWD/src MYPYPATH=$PWD/src MPLBACKEND=Agg MPLCONFIGDIR=$TMPDIR/mpl /Users/aaron/Documents/lisa/enchilada/.venv/bin/python -m pytest -q -p no:cacheprovider tests/test_wheel_block_tridiagonal.py tests/test_fixed_noise.py tests/test_typing.py` → all pass
 
 **Steps:**
 
@@ -3615,7 +3619,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - [ ] Every block in `examples/` and `forge/` annotates its input `AnyCovariance | None` and calls `to_diagonal()` before reading variances; its numbers do not change
 - [ ] The full check passes
 
-**Verify:** `$PY -m pytest -q -p no:cacheprovider --cov=enchilada` → 1118 passed, 5 skipped; coverage above 95 %
+**Verify:** `PYTHONPATH=$PWD/src MYPYPATH=$PWD/src MPLBACKEND=Agg MPLCONFIGDIR=$TMPDIR/mpl /Users/aaron/Documents/lisa/enchilada/.venv/bin/python -m pytest -q -p no:cacheprovider --cov=enchilada` → 1118 passed, 5 skipped; coverage above 95 %
 
 **Steps:**
 
@@ -3628,7 +3632,7 @@ $PY $TMPDIR/take.py 5a 5b
 <!-- 5a: README.md -->
 ````diff
 diff --git a/README.md b/README.md
-index e9dd8fe..bb01e06 100644
+index e9dd8fe..9cccc47 100644
 --- a/README.md
 +++ b/README.md
 @@ -182,7 +182,9 @@ Implement the `Block` protocol:
@@ -3745,7 +3749,7 @@ index e9dd8fe..bb01e06 100644
 +| 512 rows x 2048 columns | 309 GB | 13 GB, 24 s | 5.1 GB, 9 s |
 +
 +Translating is slower, because it makes one band at a time dense. From the first
-+grid, X, Y, Z takes 72 s to another WDM grid, 65 s to frequency and 11 minutes
++grid, X, Y, Z takes 72 s to another WDM grid, 72 s to frequency and 4.4 minutes
 +to time. Wheel keeps each translation until the noise changes, and a noise block that
 +publishes the same object again (a `FixedNoiseBlock` does) costs nothing. A
 +noise block on the home grid needs no translation.

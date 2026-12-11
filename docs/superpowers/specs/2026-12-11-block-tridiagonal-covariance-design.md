@@ -271,7 +271,8 @@ message names the cutoff, the likely cause.
 
 **One band at a time.** Every block in use is made dense, multiplied, and
 dropped; a target band is made sparse as soon as no later source band reaches
-it. So memory is that of the sparse matrices, and run time that of dense ones.
+it. So memory is that of the sparse matrices, and run time that of dense
+arithmetic (section 10).
 
 ## 5. Building a stationary covariance
 
@@ -399,17 +400,17 @@ Translating is slower, since each band is dense in turn. For X, Y, Z on the
 | To | Time |
 |---|---|
 | another WDM grid | 72 s |
-| frequency | 65 s |
-| time | 11 min |
+| frequency | 72 s |
+| time | 4.4 min |
 
-Other work was running on the machine, most of all during the last of these.
-Scaling up from a matrix an eighth the size gives 6 minutes for
-it. A campaign whose block-tridiagonal noise changes every cycle pays this every
-cycle for each grid its blocks use.
+The time grows in proportion to the record length, and faster than the number
+of columns: on 2^17 samples, four times the columns took six times as long to
+WDM and frequency. The 512 x 2048 grid has not been timed. A campaign whose
+block-tridiagonal noise changes every cycle pays these times every cycle, once
+for each grid other than the home grid that its blocks use.
 
-That time follows the dense size, so on the 512 x 2048 grid expect about eight
-times as long (extrapolated). `from_bands` takes 1 to 1.5 s per dense GB, not
-counting the caller's own work. Publishing on the home grid translates nothing.
+`from_bands` takes 1 to 1.5 s per dense GB, not counting the caller's own work.
+Publishing on the home grid translates nothing.
 
 A campaign with one block-tridiagonal noise block on the home grid holds one
 matrix, because the ledger and the sum share it. It holds another for each of
