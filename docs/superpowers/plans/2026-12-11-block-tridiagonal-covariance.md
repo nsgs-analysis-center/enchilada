@@ -118,6 +118,8 @@ here is (K N, K N): channel by channel, then in time order or, on a WDM grid, in
 the order of the raveled coefficient array.
 """
 
+from copy import deepcopy
+
 import numpy as np
 import pytest
 from domania.wilson.grid import cells
@@ -239,6 +241,14 @@ class TestNumerics:
         assert_close(dense(built), w @ in_time(c) @ w.T)
         np.testing.assert_allclose(
             transform(built, "frequency").blocks, c, rtol=0, atol=1e-12 * abs(c).max()
+        )
+        assert transform(built, "wdm", num_frequency_divisions=shape[0]) is built
+        zero_lag = in_time(c).reshape(count, N, count, N)[:, 0, :, 0]
+        np.testing.assert_allclose(
+            transform(built, "time").blocks,
+            np.broadcast_to(zero_lag[..., None], (count, count, N)),
+            rtol=0,
+            atol=1e-12 * abs(zero_lag).max(),
         )
 
     @pytest.mark.parametrize("target", SHAPES)
@@ -362,7 +372,11 @@ def test_wrong_settings_are_refused():
 
 @pytest.mark.parametrize(
     "cell, value, match",
-    [((3, 3), 0.0, "positive variances"), ((3, 4), 0.1, "symmetric")],
+    [
+        ((3, 3), 0.0, "positive variances"),
+        ((3, 3), -1.0, "positive variances"),
+        ((3, 4), 0.1, "symmetric"),
+    ],
 )
 def test_variances_and_symmetry_are_checked(cell, value, match):
     matrices = list(example().same_band)
@@ -379,13 +393,31 @@ def test_the_arrays_are_shared_and_read_only():
     assert covariance.same_band[1].data is given[1].data
     for name in ("data", "indices", "indptr"):
         assert not getattr(given[1], name).flags.writeable
+    assert not covariance.next_band[0].data.flags.writeable
+    assert deepcopy(covariance) is covariance
+
+
+def test_the_indices_are_sorted_before_they_are_frozen():
+    base = example().same_band[1]
+    data, indices = base.data.copy(), base.indices.copy()
+    for row in range(base.shape[0]):
+        rest = slice(base.indptr[row], base.indptr[row + 1])
+        data[rest], indices[rest] = data[rest][::-1].copy(), indices[rest][::-1].copy()
+    shuffled = csr_array((data, indices, base.indptr.copy()), shape=base.shape)
+    assert not shuffled.has_sorted_indices
+    given = list(example().same_band)
+    given[1] = shuffled
+    matrix = rebuilt(example(), same_band=given).same_band[1]
+    assert matrix.has_sorted_indices
+    np.testing.assert_array_equal(matrix.toarray(), base.toarray())
 
 
 def test_to_diagonal_keeps_the_channel_matrix_of_each_cell():
-    diagonal = example().to_diagonal()
-    matrix = dense(example()).reshape(2, N, 2, N)
+    covariance = stationary(spectra(3), (8, 32))
+    diagonal = covariance.to_diagonal()
+    matrix = dense(covariance).reshape(3, N, 3, N)
     np.testing.assert_array_equal(
-        diagonal.blocks, np.einsum("apbp->abp", matrix).reshape(2, 2, 8, 32)
+        diagonal.blocks, np.einsum("apbp->abp", matrix).reshape(3, 3, 8, 32)
     )
     assert diagonal.to_diagonal() is diagonal
 
@@ -395,6 +427,7 @@ def test_sums():
     total = one + two
     np.testing.assert_allclose(dense(total), dense(one) + dense(two), rtol=1e-15)
     assert total.cutoff == 1e-5
+    assert (two + one).cutoff == 1e-5
     diagonal = two.to_diagonal()
     for mixed in (one + diagonal, diagonal + one):
         np.testing.assert_allclose(
@@ -402,13 +435,24 @@ def test_sums():
             one.to_diagonal().blocks + diagonal.blocks,
             rtol=1e-15,
         )
-        off_diagonal = dense(mixed) - dense(one)
-        assert np.count_nonzero(off_diagonal) == 4 * N
+        added = dense(mixed) - dense(one)
+        assert np.count_nonzero(added) == 4 * N
         assert mixed.next_band[0] is one.next_band[0]
+        assert mixed.cutoff == 1e-3
     with pytest.raises(ValueError, match="only on one grid"):
         one + stationary(spectra(2), (32, 8))
+    with pytest.raises(ValueError, match="one channel order"):
+        one + rebuilt(one, channel_names=("E", "A"))
     with pytest.raises(TypeError, match="unsupported operand"):
         one + 1.0
+
+
+@pytest.mark.parametrize("cell", [(100, 101), (100, 132)])  # same band, next band
+def test_from_bands_refuses_a_nan_off_the_diagonal(cell):
+    matrix = dense(example())
+    matrix[cell] = np.nan
+    with pytest.raises(ValueError, match="finite"):
+        from_dense(matrix, (8, 32))
 ```
 
 <!-- 1b: tests/test_typing.py -->
@@ -474,15 +518,18 @@ class BlockTridiagonalCovariance:
 
     Build one from the sparse matrices, from dense ones with :meth:`from_bands`,
     or from a spectrum with :meth:`stationary`. The last two, and a translation
-    to another WDM grid, drop correlations at or below ``cutoff``.
+    to another WDM grid, drop correlations at or below ``cutoff``. It is relative
+    to a whole band: at a very deep spectral null, such as an exact TDI null, the
+    variance of a frequency bin can then come out wrong or not positive, and a
+    smaller cutoff is needed.
 
     Construction checks shapes, finiteness, positive variances and symmetry, but
     NOT positive definiteness, which costs a factorisation. The matrices are
     kept, not copied, and become read-only.
     """
 
-    same_band: tuple[csr_array, ...]
-    next_band: tuple[csr_array, ...]
+    same_band: tuple[csr_array, ...] = field(repr=False)
+    next_band: tuple[csr_array, ...] = field(repr=False)
     channel_names: tuple[str, ...] = field(kw_only=True)
     grid: Grid = field(kw_only=True)
     cutoff: float = field(default=1e-8, kw_only=True)
@@ -505,6 +552,8 @@ class BlockTridiagonalCovariance:
             if np.any(np.abs(difference.data) > bound):
                 raise ValueError(f"same_band[{band}] must be symmetric")
         for matrix in chain(self.same_band, self.next_band):
+            # scipy sorts in place, which read-only arrays forbid
+            matrix.sum_duplicates()
             for array in (matrix.data, matrix.indices, matrix.indptr):
                 array.setflags(write=False)
 
@@ -643,7 +692,8 @@ def _check(
 
 def _sparse(matrix: np.ndarray, bound: np.ndarray) -> csr_array:
     """The entries of a dense matrix that exceed ``bound`` in magnitude."""
-    return csr_array(np.where(np.abs(matrix) > bound, matrix, 0.0))
+    # NaN compares False, so it is kept for the constructor to refuse.
+    return csr_array(np.where(np.abs(matrix) <= bound, 0.0, matrix))
 
 
 def _cell_matrices(covariance: Covariance) -> Iterator[csr_array]:
@@ -671,7 +721,6 @@ Nyquist and 2 at every other bin: the rfft stores one of each conjugate pair.
 """
 
 from collections.abc import Iterator
-from functools import lru_cache
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -726,14 +775,13 @@ class _Atoms:
         self, band: int, bins: np.ndarray, count: int | None = None
     ) -> np.ndarray:
         """A_band at these bins, for the band's first `count` cells or for all."""
-        step = 2 // self.parities(band)
-        column = np.arange(0, self.num_columns, step)[:count]
+        stride = 2 // self.parities(band)
+        column = np.arange(0, self.num_columns, stride)[:count]
         sample = bins - (band - 1) * self.half
         turn = np.where((band + column) % 2 == 0, 1.0, 1j)
-        sign = 1.0 - 2.0 * (((band + 1) * column) % 2)
         scale = np.sqrt(self.parities(band)) * self.dt
-        fourier = self.roots[np.outer(sample, column) % self.num_columns]
-        return self.window[sample, None] * fourier * turn * sign / scale
+        fourier = self.roots[np.outer(bins, column) % self.num_columns]
+        return self.window[sample, None] * fourier * turn / scale
 
 
 def _rows(
@@ -779,9 +827,10 @@ def stationary_matrices(
         return 2 * half * np.fft.ifft(values, 2 * half)[..., ::2].real
 
     def matrix(band: int, other: int, values: np.ndarray) -> csr_array:
-        bound = cutoff * sd[band][..., None, None, None] * sd[other][..., None]
+        bound = cutoff * (sd[band][..., None, None, None] * sd[other][..., None])
         keep = np.abs(values) > bound
         kept = np.argwhere(keep).astype(np.int32)  # 32-bit indices, to save memory
+        # Each kept entry stands for one per j: a cyclic diagonal.
         a, parity, b, other_parity, gap = kept.T[..., None]
         step, other_step = atoms.parities(band), atoms.parities(other)
         j = np.arange(half, dtype=np.int32)
@@ -815,7 +864,6 @@ def translated_bands(
     """
     old, new = _Atoms(covariance.grid), _Atoms(target)
 
-    @lru_cache(maxsize=64)
     def block_of_t(p: int, m: int) -> np.ndarray:
         bins = new.shared_bins(p, old, m)
         weighted = old.eta[bins, None] * old.spectra(m, bins)
@@ -828,8 +876,9 @@ def translated_bands(
     def target_band(p: int) -> tuple[np.ndarray, np.ndarray | None]:
         half_done: dict[int, np.ndarray] = {}  # m': sum over m of T(p, m) C(m, m')
         for m in sources(p):
+            t_block = block_of_t(p, m)
             for other, block in _rows(covariance, m):
-                half_done[other] = half_done.get(other, 0.0) + block_of_t(p, m) @ block
+                half_done[other] = half_done.get(other, 0.0) + t_block @ block
 
         def with_band(q: int) -> np.ndarray:
             reached = [m for m in sources(q) if m in half_done]
@@ -856,7 +905,6 @@ def bin_covariance(covariance: "BlockTridiagonalCovariance") -> np.ndarray:
             right = atoms.spectra(other, bins).conj()
             out[..., bins] += np.einsum("abkn,kn->abk", left, right)
     out = 0.5 * atoms.dt**2 * (out + out.conj().swapaxes(0, 1))
-    out[..., [0, -1]] = out[..., [0, -1]].real
     return out.real if count == 1 else out
 ```
 
@@ -885,10 +933,19 @@ index 40d2a28..c9ecd83 100644
      "FixedNoiseBlock",
      "Grid",
 diff --git a/src/enchilada/covariance.py b/src/enchilada/covariance.py
-index 6bc2837..ed97c7b 100644
+index 6bc2837..03570ef 100644
 --- a/src/enchilada/covariance.py
 +++ b/src/enchilada/covariance.py
-@@ -373,6 +373,10 @@ class Covariance:
+@@ -87,7 +87,7 @@ class Covariance:
+     ``blocks[i, j]`` is ``E[x_i conj(x_j)]`` at every point of ``grid``, so
+     ``blocks`` has shape ``(K, K) + grid.channel_shape`` for ``K`` channels and
+     ``blocks[j, i] == conj(blocks[i, j])``. There is one value per point; a
+-    covariance between different points is out of scope.
++    `BlockTridiagonalCovariance` also covers pairs of points.
+
+     Build one from a mapping with :meth:`like`. Read it through channel
+     attributes: ``cov.X`` is ``pair("X", "X")``, ``cov.XY`` is
+@@ -373,9 +373,13 @@ class Covariance:
                  f"{data.grid}"
              )
 
@@ -898,7 +955,11 @@ index 6bc2837..ed97c7b 100644
 +
      # ---- arithmetic -------------------------------------------------------
 
-     def __add__(self, other: object) -> "Covariance":
+-    def __add__(self, other: object) -> "Covariance":
++    def __add__(self, other: "Covariance") -> "Covariance":
+         """The elementwise sum of two covariances on one grid: a new Covariance.
+
+         Both operands must carry the same grid and channel order. The result is
 diff --git a/src/enchilada/domains.py b/src/enchilada/domains.py
 index 35b7e05..72ecf5d 100644
 --- a/src/enchilada/domains.py
@@ -924,7 +985,7 @@ index 35b7e05..72ecf5d 100644
  @dataclass(frozen=True)
  class Grid:
 diff --git a/src/enchilada/translation.py b/src/enchilada/translation.py
-index c021ec4..f47a407 100644
+index c021ec4..bc1075d 100644
 --- a/src/enchilada/translation.py
 +++ b/src/enchilada/translation.py
 @@ -6,7 +6,9 @@ from typing import overload
@@ -965,7 +1026,7 @@ index c021ec4..f47a407 100644
      """Return an independent representation of data, a block state or a covariance.
 
      Args:
-@@ -112,6 +125,11 @@ def transform(
+@@ -112,6 +125,12 @@ def transform(
      over a column and, the record being read as periodic, its two ends match;
      sharper variations are smoothed, and only the DC and Nyquist rows stay
      exact. The same grid in and out returns ``value.copy()``.
@@ -973,11 +1034,12 @@ index c021ec4..f47a407 100644
 +    A BlockTridiagonalCovariance becomes another one on a different WDM grid, by
 +    the exact linear map cut to neighbouring bands and to correlations above its
 +    cutoff. On a frequency grid it becomes a Covariance with each bin's exact
-+    channel matrix; on a time grid, what ``value.to_diagonal()`` becomes.
++    channel matrix; on a time grid, what ``value.to_diagonal()`` becomes. On its
++    own grid it is returned itself.
      """
      if target_domain not in L1Data.DOMAINS:
          raise ValueError(f"target_domain must be one of {L1Data.DOMAINS}")
-@@ -181,7 +199,7 @@ def transform(
+@@ -181,7 +200,7 @@ def transform(
                  target_wdm_grid=grid,
              )
          return replace(source_state, template=signal)
@@ -986,7 +1048,7 @@ index c021ec4..f47a407 100644
          source_grid = value.grid
          target_grid = Grid(
              target_domain,
-@@ -195,6 +213,8 @@ def transform(
+@@ -195,6 +214,8 @@ def transform(
                  num_time_divisions,
              ),
          )
@@ -995,7 +1057,7 @@ index c021ec4..f47a407 100644
          if target_grid == source_grid:
              return value.copy()
          return Covariance(
-@@ -205,6 +225,25 @@ def transform(
+@@ -205,6 +226,25 @@ def transform(
      raise TypeError("transform expects L1Data, BlockState or Covariance")
 
 
@@ -1023,7 +1085,7 @@ index c021ec4..f47a407 100644
      if data.grid == grid:
 ````
 
-- [ ] **Step 3: Run the Verify command, then the full check.** Expected: 936 passed, 5 skipped.
+- [ ] **Step 3: Run the Verify command, then the full check.** Expected: 940 passed, 5 skipped.
 
 - [ ] **Step 4: Commit**
 
@@ -1064,7 +1126,7 @@ Expected: the four new tests fail with `TypeError`, "FixedNoiseBlock covariance 
 <!-- 2a: tests/test_block_tridiagonal.py tests/test_typing.py -->
 ````diff
 diff --git a/tests/test_block_tridiagonal.py b/tests/test_block_tridiagonal.py
-index 6bf3256..99fa791 100644
+index c7bdc25..9962d13 100644
 --- a/tests/test_block_tridiagonal.py
 +++ b/tests/test_block_tridiagonal.py
 @@ -1,4 +1,4 @@
@@ -1073,7 +1135,7 @@ index 6bf3256..99fa791 100644
 
  The numerics are compared with dense matrices of a short record. A dense matrix
  here is (K N, K N): channel by channel, then in time order or, on a WDM grid, in
-@@ -11,13 +11,19 @@ from domania.wilson.grid import cells
+@@ -13,13 +13,19 @@ from domania.wilson.grid import cells
  from domania.wilson.matrix import build_W
  from scipy.sparse import csr_array
 
@@ -1093,10 +1155,10 @@ index 6bf3256..99fa791 100644
 
  N, FS = 256, 0.5
  SHAPES = [(8, 32), (32, 8), (2, 128)]
-@@ -296,3 +302,109 @@ def test_sums():
-         one + stationary(spectra(2), (32, 8))
-     with pytest.raises(TypeError, match="unsupported operand"):
-         one + 1.0
+@@ -340,3 +346,109 @@ def test_from_bands_refuses_a_nan_off_the_diagonal(cell):
+     matrix[cell] = np.nan
+     with pytest.raises(ValueError, match="finite"):
+         from_dense(matrix, (8, 32))
 +
 +
 +# ---- in a campaign ------------------------------------------------------------
@@ -1689,7 +1751,7 @@ index 144150c..227167d 100644
    loading and `NumericOrbit.from_hdf5` need no extra.
  - **Breaking:** the core depends on `numpy>=2.1`, `scipy>=1.14.1` and
 diff --git a/README.md b/README.md
-index e9dd8fe..2e3887a 100644
+index e9dd8fe..c56070e 100644
 --- a/README.md
 +++ b/README.md
 @@ -181,7 +181,8 @@ Implement the `Block` protocol:
@@ -1702,7 +1764,7 @@ index e9dd8fe..2e3887a 100644
  grid as `conditional_residual`, or `None`: a signal block receives the sum over
  every noise block, a noise block the sum over the *other* noise blocks (its own
  last publication is on `current_block_state.covariance`); and
-@@ -697,6 +698,48 @@ wheel.add(wdm_block, data_domain="wdm")  # served on the home grid itself
+@@ -697,6 +698,51 @@ wheel.add(wdm_block, data_domain="wdm")  # served on the home grid itself
  The [translation notebook](examples/domain_translation.ipynb) walks through the
  same API with plots, round-trip checks, and blocks using different domains.
 
@@ -1742,18 +1804,21 @@ index e9dd8fe..2e3887a 100644
 +`noise.next_band[m]` that of `w_m` with `w_{m+1}`, as `scipy.sparse.csr_array`s.
 +
 +Correlations at or below `cutoff` (default 1e-8) are not stored. Too large a cutoff
-+makes the matrix lose positive definiteness, which enchilada does not check. At the
-+default, stationary TDI 2.0 noise in X, Y, Z on 4096 x 256 cells takes 9 GB, against
-+39 GB dense. Register the noise block on the home grid: anywhere else, the covariance
-+is translated on every call, as it is for each block off the home grid, and that takes
-+one to two minutes at this size (seconds to time).
++makes the matrix lose positive definiteness, which enchilada does not check, and
++gives a block on a frequency grid wrong variances at exact TDI nulls. At the default,
++stationary TDI 2.0 noise in X, Y, Z on 4096 x 256 cells takes 9 GB, against 39 GB
++dense.
++
++Register the noise block on the home grid. Anywhere else its covariance is
++translated at every publication, and a block off the home grid has the noise sum
++translated at every visit: one to two minutes at that size, or seconds to time.
 +
  ## Conventions and consistency checking
 
  Cross-group runs fail through silently mismatched conventions, so enchilada
 ````
 
-- [ ] **Step 4: Run the Verify command, then the full check.** Expected: 944 passed, 5 skipped.
+- [ ] **Step 4: Run the Verify command, then the full check.** Expected: 948 passed, 5 skipped.
 
 - [ ] **Step 5: Commit**
 
