@@ -279,8 +279,8 @@ receives its translation (see
 Blocks start in registration order: register the noise blocks before the
 blocks whose starts need their covariance.
 
-Wheel validates and defensively copies the published state before adopting it
-atomically.
+Wheel validates and defensively copies the published state (keeping a
+`BlockTridiagonalCovariance` itself, read-only) before adopting it atomically.
 The model must check that its parameters, rendered signal, and algorithm state
 agree and that the parameters lie within its prior support; Wheel cannot establish
 these scientific conditions.
@@ -635,12 +635,13 @@ containing a template, supply its source grid:
 Physical parameters are copied without reinterpretation; block-local sampler
 state does not pass through translation.
 
-A covariance translates between representations through a diagonal spectral
-model. `transform(noise, "wdm", num_frequency_divisions=8)` reads every stored
-variance as a piecewise-constant one-sided spectral model S(f, t) and writes
-the target grid's variances as weighted means of it (`noise.copy()` makes an
-independent copy; a block state's covariance passes through `transform`
-unchanged). The readings:
+A `Covariance` translates between representations through a diagonal spectral
+model (a `BlockTridiagonalCovariance` differently; see
+[Block-tridiagonal noise](#block-tridiagonal-noise)). `transform(noise, "wdm",
+num_frequency_divisions=8)` reads every stored variance as a piecewise-constant
+one-sided spectral model S(f, t) and writes the target grid's variances as
+weighted means of it (`noise.copy()` makes an independent copy; a block state's
+covariance passes through `transform` unchanged). The readings:
 
 | Grid | Stored block | Read as |
 | --- | --- | --- |
@@ -706,8 +707,8 @@ A `Covariance` treats the cells of a WDM grid as independent of one another. A
 noise block registered on a WDM grid may publish a `BlockTridiagonalCovariance`
 instead, which also holds the covariance of any two cells in the same frequency
 band or in neighbouring ones, for every pair of channels. Stationary noise has
-exactly this form, complex cross terms included; slowly varying noise has it
-closely.
+exactly this form, complex cross terms included; noise that varies slowly
+compared with a few WDM columns has it closely.
 
 ```python
 from enchilada import BlockTridiagonalCovariance, FixedNoiseBlock
@@ -1005,7 +1006,8 @@ oversights:
   is read as diagonal on both; the smoothings listed under
   [Time, frequency, and WDM translation](#time-frequency-and-wdm-translation)
   are the price, and Wheel does not check how good that reading is for your
-  noise. A `BlockTridiagonalCovariance` is translated exactly, except to time.
+  noise. A `BlockTridiagonalCovariance` is translated by the exact linear map,
+  cut to neighbouring bands and to its cutoff, except to time.
 - **The home grid's band width limits coloured noise off it.** With diagonal
   noise, a block on the frequency grid receives the noise sum averaged over
   home-grid bands of width fs / (2 · num_frequency_divisions), so the row count

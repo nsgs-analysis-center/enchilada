@@ -459,7 +459,8 @@ class L1Data:
 
         Physical parameters follow the `BlockState` contract.
         Supplied arrays and dictionaries are retained without copying; Wheel
-        copies the state when adopting it.
+        copies the state when adopting it (a `BlockTridiagonalCovariance` is kept,
+        read-only).
         """
         state = BlockState(
             template=template,

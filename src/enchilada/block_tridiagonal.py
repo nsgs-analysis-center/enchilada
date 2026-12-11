@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from functools import partial
 from itertools import chain, combinations_with_replacement, pairwise
 from operator import add
 from typing import Any, Self
@@ -20,7 +21,8 @@ class BlockTridiagonalCovariance:
 
     Two cells may covary when they lie in the same band or in neighbouring ones,
     at any two times and in any two channels. Stationary noise has exactly this
-    form on every WDM grid, and slowly varying noise has it closely.
+    form on every WDM grid, and noise that varies slowly compared with a few WDM
+    columns has it closely.
 
     Bands run from 0 (DC) to ``Nf`` (Nyquist). List band ``m``'s coefficients
     channel by channel::
@@ -87,19 +89,24 @@ class BlockTridiagonalCovariance:
 
         ``bands`` yields ``(same_band[m], next_band[m])`` as dense arrays for
         each band in turn, with None for the last band's second one. From a
-        generator, only two bands are dense at once. Each ``same_band[m]`` is
-        made exactly symmetric before small correlations are dropped.
+        generator, only two bands are dense at once. Each ``same_band[m]`` must
+        be symmetric to 1e-10 of the standard deviations, and is made exactly
+        symmetric before small correlations are dropped.
         """
         same_band: list[csr_array] = []
         next_band: list[csr_array] = []
         waiting, previous_sd = None, np.empty(0)
-        for same, following in bands:
+        for band, (same, following) in enumerate(bands):
             sd = np.sqrt(np.diag(same))
+            if np.any(np.abs(same - same.T) > 1e-10 * np.outer(sd, sd)):
+                raise ValueError(f"band {band}'s same-band matrix must be symmetric")
             same = 0.5 * (same + same.T)
             same_band.append(_sparse(same, cutoff * np.outer(sd, sd)))
             if waiting is not None:
                 next_band.append(_sparse(waiting, cutoff * np.outer(previous_sd, sd)))
             waiting, previous_sd = following, sd
+        if waiting is not None:
+            raise ValueError("the last band's next-band matrix must be None")
         return cls(
             tuple(same_band),
             tuple(next_band),
@@ -176,6 +183,15 @@ class BlockTridiagonalCovariance:
 
     def __deepcopy__(self, memo: dict[int, Any]) -> Self:
         return self  # read-only and large, so shared
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        # Unpickled arrays are new and writeable: rebuild through the constructor.
+        settings: dict[str, Any] = {
+            "channel_names": self.channel_names,
+            "grid": self.grid,
+            "cutoff": self.cutoff,
+        }
+        return partial(type(self), **settings), (self.same_band, self.next_band)
 
 
 AnyCovariance = Covariance | BlockTridiagonalCovariance

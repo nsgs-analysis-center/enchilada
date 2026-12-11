@@ -5,6 +5,7 @@ here is (K N, K N): channel by channel, then in time order or, on a WDM grid, in
 the order of the raveled coefficient array.
 """
 
+import pickle
 from copy import deepcopy
 
 import numpy as np
@@ -293,6 +294,9 @@ def test_the_arrays_are_shared_and_read_only():
         assert not getattr(given[1], name).flags.writeable
     assert not covariance.next_band[0].data.flags.writeable
     assert deepcopy(covariance) is covariance
+    copied = pickle.loads(pickle.dumps(covariance))
+    assert not copied.same_band[0].data.flags.writeable
+    np.testing.assert_array_equal(dense(copied), dense(covariance))
 
 
 def test_the_indices_are_sorted_before_they_are_frozen():
@@ -351,6 +355,27 @@ def test_from_bands_refuses_a_nan_off_the_diagonal(cell):
     matrix[cell] = np.nan
     with pytest.raises(ValueError, match="finite"):
         from_dense(matrix, (8, 32))
+
+
+def test_from_bands_refuses_an_asymmetric_same_band_matrix():
+    matrix = dense(example())
+    matrix[100, 101] += 0.5 * matrix[100, 100]  # one side only: a transposed block
+    with pytest.raises(ValueError, match="must be symmetric"):
+        from_dense(matrix, (8, 32))
+
+
+def test_from_bands_refuses_a_next_band_matrix_for_the_last_band():
+    covariance = example()
+    size = covariance.same_band[-1].shape[0]
+    bands = [
+        (m.toarray(), n.toarray())
+        for m, n in zip(covariance.same_band, covariance.next_band, strict=False)
+    ]
+    bands.append((covariance.same_band[-1].toarray(), np.zeros((size, size))))
+    with pytest.raises(ValueError, match="last band's next-band matrix"):
+        BlockTridiagonalCovariance.from_bands(
+            bands, channel_names=covariance.channel_names, grid=covariance.grid
+        )
 
 
 # ---- in a campaign ------------------------------------------------------------

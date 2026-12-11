@@ -64,7 +64,11 @@ class _Atoms:
     def spectra(
         self, band: int, bins: np.ndarray, count: int | None = None
     ) -> np.ndarray:
-        """A_band at these bins, for the band's first `count` cells or for all."""
+        """A_band at these bins, for the band's first `count` cells or for all.
+
+        A_m(k, n) = phi(k - (m - 1) Nt/2) exp(-2 pi i k n / Nt)
+        i^((m + n) mod 2) / (sqrt(P_m) dt), with P_m = `parities(m)`.
+        """
         stride = 2 // self.parities(band)
         column = np.arange(0, self.num_columns, stride)[:count]
         sample = bins - (band - 1) * self.half
@@ -114,6 +118,9 @@ def stationary_matrices(
         left = atoms.spectra(band, bins, atoms.parities(band))
         right = atoms.spectra(other, bins, atoms.parities(other))
         values = np.einsum("ki,abk,kj->aibjk", left.conj(), weighted[..., bins], right)
+        # Beyond the phases p and p' carry, columns 2j + p and 2j' + p' differ by
+        # exp(2 pi i k 2(j - j') / Nt) over the bins: every second lag of a
+        # length-Nt inverse FFT.
         return 2 * half * np.fft.ifft(values, 2 * half)[..., ::2].real
 
     def matrix(band: int, other: int, values: np.ndarray) -> csr_array:

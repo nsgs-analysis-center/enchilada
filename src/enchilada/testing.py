@@ -234,7 +234,7 @@ def check_block(
     ``observed_data``, then calls ``sample`` for ``num_cycles``, passing
     accepted state into each call. Wheel validates the start and every sample
     alike: the signal grid, finiteness, the declared role's rules and any
-    published Covariance. After registration (step 0) and after every cycle it
+    published covariance. After registration (step 0) and after every cycle it
     also calls the block's ``state_from_parameters`` with the ledger entry's
     parameters, handed over as numpy scalars and arrays as a campaign file
     returns them, and a zero-valued copy of the observation (grid metadata only,
