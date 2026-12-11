@@ -129,7 +129,8 @@ def transform(
     A BlockTridiagonalCovariance becomes another one on a different WDM grid, by
     the exact linear map cut to neighbouring bands and to correlations above its
     cutoff. On a frequency grid it becomes a Covariance with each bin's exact
-    channel matrix; on a time grid, what ``value.to_diagonal()`` becomes.
+    channel matrix; on a time grid, what ``value.to_diagonal()`` becomes. On its
+    own grid it is returned itself.
     """
     if target_domain not in L1Data.DOMAINS:
         raise ValueError(f"target_domain must be one of {L1Data.DOMAINS}")

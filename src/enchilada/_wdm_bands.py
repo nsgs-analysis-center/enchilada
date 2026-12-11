@@ -11,7 +11,6 @@ Nyquist and 2 at every other bin: the rfft stores one of each conjugate pair.
 """
 
 from collections.abc import Iterator
-from functools import lru_cache
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -66,14 +65,13 @@ class _Atoms:
         self, band: int, bins: np.ndarray, count: int | None = None
     ) -> np.ndarray:
         """A_band at these bins, for the band's first `count` cells or for all."""
-        step = 2 // self.parities(band)
-        column = np.arange(0, self.num_columns, step)[:count]
+        stride = 2 // self.parities(band)
+        column = np.arange(0, self.num_columns, stride)[:count]
         sample = bins - (band - 1) * self.half
         turn = np.where((band + column) % 2 == 0, 1.0, 1j)
-        sign = 1.0 - 2.0 * (((band + 1) * column) % 2)
         scale = np.sqrt(self.parities(band)) * self.dt
-        fourier = self.roots[np.outer(sample, column) % self.num_columns]
-        return self.window[sample, None] * fourier * turn * sign / scale
+        fourier = self.roots[np.outer(bins, column) % self.num_columns]
+        return self.window[sample, None] * fourier * turn / scale
 
 
 def _rows(
@@ -122,6 +120,7 @@ def stationary_matrices(
         bound = cutoff * (sd[band][..., None, None, None] * sd[other][..., None])
         keep = np.abs(values) > bound
         kept = np.argwhere(keep).astype(np.int32)  # 32-bit indices, to save memory
+        # Each kept entry stands for one per j: a cyclic diagonal.
         a, parity, b, other_parity, gap = kept.T[..., None]
         step, other_step = atoms.parities(band), atoms.parities(other)
         j = np.arange(half, dtype=np.int32)
@@ -155,7 +154,6 @@ def translated_bands(
     """
     old, new = _Atoms(covariance.grid), _Atoms(target)
 
-    @lru_cache(maxsize=64)
     def block_of_t(p: int, m: int) -> np.ndarray:
         bins = new.shared_bins(p, old, m)
         weighted = old.eta[bins, None] * old.spectra(m, bins)
@@ -168,8 +166,9 @@ def translated_bands(
     def target_band(p: int) -> tuple[np.ndarray, np.ndarray | None]:
         half_done: dict[int, np.ndarray] = {}  # m': sum over m of T(p, m) C(m, m')
         for m in sources(p):
+            t_block = block_of_t(p, m)
             for other, block in _rows(covariance, m):
-                half_done[other] = half_done.get(other, 0.0) + block_of_t(p, m) @ block
+                half_done[other] = half_done.get(other, 0.0) + t_block @ block
 
         def with_band(q: int) -> np.ndarray:
             reached = [m for m in sources(q) if m in half_done]
@@ -196,5 +195,4 @@ def bin_covariance(covariance: "BlockTridiagonalCovariance") -> np.ndarray:
             right = atoms.spectra(other, bins).conj()
             out[..., bins] += np.einsum("abkn,kn->abk", left, right)
     out = 0.5 * atoms.dt**2 * (out + out.conj().swapaxes(0, 1))
-    out[..., [0, -1]] = out[..., [0, -1]].real
     return out.real if count == 1 else out

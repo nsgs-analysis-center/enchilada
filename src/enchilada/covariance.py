@@ -87,7 +87,7 @@ class Covariance:
     ``blocks[i, j]`` is ``E[x_i conj(x_j)]`` at every point of ``grid``, so
     ``blocks`` has shape ``(K, K) + grid.channel_shape`` for ``K`` channels and
     ``blocks[j, i] == conj(blocks[i, j])``. There is one value per point; a
-    covariance between different points is out of scope.
+    `BlockTridiagonalCovariance` also covers pairs of points.
 
     Build one from a mapping with :meth:`like`. Read it through channel
     attributes: ``cov.X`` is ``pair("X", "X")``, ``cov.XY`` is
@@ -379,7 +379,7 @@ class Covariance:
 
     # ---- arithmetic -------------------------------------------------------
 
-    def __add__(self, other: object) -> "Covariance":
+    def __add__(self, other: "Covariance") -> "Covariance":
         """The elementwise sum of two covariances on one grid: a new Covariance.
 
         Both operands must carry the same grid and channel order. The result is

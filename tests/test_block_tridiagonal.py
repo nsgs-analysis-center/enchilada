@@ -129,6 +129,7 @@ class TestNumerics:
         np.testing.assert_allclose(
             transform(built, "frequency").blocks, c, rtol=0, atol=1e-12 * abs(c).max()
         )
+        assert transform(built, "wdm", num_frequency_divisions=shape[0]) is built
         zero_lag = in_time(c).reshape(count, N, count, N)[:, 0, :, 0]
         np.testing.assert_allclose(
             transform(built, "time").blocks,
@@ -283,6 +284,21 @@ def test_the_arrays_are_shared_and_read_only():
     assert deepcopy(covariance) is covariance
 
 
+def test_the_indices_are_sorted_before_they_are_frozen():
+    base = example().same_band[1]
+    data, indices = base.data.copy(), base.indices.copy()
+    for row in range(base.shape[0]):
+        rest = slice(base.indptr[row], base.indptr[row + 1])
+        data[rest], indices[rest] = data[rest][::-1].copy(), indices[rest][::-1].copy()
+    shuffled = csr_array((data, indices, base.indptr.copy()), shape=base.shape)
+    assert not shuffled.has_sorted_indices
+    given = list(example().same_band)
+    given[1] = shuffled
+    matrix = rebuilt(example(), same_band=given).same_band[1]
+    assert matrix.has_sorted_indices
+    np.testing.assert_array_equal(matrix.toarray(), base.toarray())
+
+
 def test_to_diagonal_keeps_the_channel_matrix_of_each_cell():
     covariance = stationary(spectra(3), (8, 32))
     diagonal = covariance.to_diagonal()
@@ -306,8 +322,8 @@ def test_sums():
             one.to_diagonal().blocks + diagonal.blocks,
             rtol=1e-15,
         )
-        off_diagonal = dense(mixed) - dense(one)
-        assert np.count_nonzero(off_diagonal) == 4 * N
+        added = dense(mixed) - dense(one)
+        assert np.count_nonzero(added) == 4 * N
         assert mixed.next_band[0] is one.next_band[0]
         assert mixed.cutoff == 1e-3
     with pytest.raises(ValueError, match="only on one grid"):
@@ -318,22 +334,9 @@ def test_sums():
         one + 1.0
 
 
-def test_from_bands_refuses_a_nan_off_the_diagonal():
-    sizes = [2 * n for n in (16, 32, 32, 32, 32, 32, 32, 32, 16)]
-    wdm = grid_of((8, 32))
-
-    def bands(same_at, next_at):
-        for m, size in enumerate(sizes):
-            same = np.eye(size)
-            following = np.zeros((size, sizes[m + 1])) if m < 8 else None
-            if m == same_at:
-                same[0, 1] = same[1, 0] = np.nan
-            if m == next_at:
-                following[0, 0] = np.nan
-            yield same, following
-
-    for same_at, next_at in ((2, None), (None, 2)):
-        with pytest.raises(ValueError, match="finite"):
-            BlockTridiagonalCovariance.from_bands(
-                bands(same_at, next_at), channel_names=("A", "E"), grid=wdm
-            )
+@pytest.mark.parametrize("cell", [(100, 101), (100, 132)])  # same band, next band
+def test_from_bands_refuses_a_nan_off_the_diagonal(cell):
+    matrix = dense(example())
+    matrix[cell] = np.nan
+    with pytest.raises(ValueError, match="finite"):
+        from_dense(matrix, (8, 32))

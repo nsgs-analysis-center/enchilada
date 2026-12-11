@@ -35,15 +35,18 @@ class BlockTridiagonalCovariance:
 
     Build one from the sparse matrices, from dense ones with :meth:`from_bands`,
     or from a spectrum with :meth:`stationary`. The last two, and a translation
-    to another WDM grid, drop correlations at or below ``cutoff``.
+    to another WDM grid, drop correlations at or below ``cutoff``. It is relative
+    to a whole band: at a very deep spectral null, such as an exact TDI null, the
+    variance of a frequency bin can then come out wrong or not positive, and a
+    smaller cutoff is needed.
 
     Construction checks shapes, finiteness, positive variances and symmetry, but
     NOT positive definiteness, which costs a factorisation. The matrices are
     kept, not copied, and become read-only.
     """
 
-    same_band: tuple[csr_array, ...]
-    next_band: tuple[csr_array, ...]
+    same_band: tuple[csr_array, ...] = field(repr=False)
+    next_band: tuple[csr_array, ...] = field(repr=False)
     channel_names: tuple[str, ...] = field(kw_only=True)
     grid: Grid = field(kw_only=True)
     cutoff: float = field(default=1e-8, kw_only=True)
@@ -66,6 +69,8 @@ class BlockTridiagonalCovariance:
             if np.any(np.abs(difference.data) > bound):
                 raise ValueError(f"same_band[{band}] must be symmetric")
         for matrix in chain(self.same_band, self.next_band):
+            # scipy sorts in place, which read-only arrays forbid
+            matrix.sum_duplicates()
             for array in (matrix.data, matrix.indices, matrix.indptr):
                 array.setflags(write=False)
 
