@@ -119,7 +119,7 @@ def stationary_matrices(
         return 2 * half * np.fft.ifft(values, 2 * half)[..., ::2].real
 
     def matrix(band: int, other: int, values: np.ndarray) -> csr_array:
-        bound = cutoff * sd[band][..., None, None, None] * sd[other][..., None]
+        bound = cutoff * (sd[band][..., None, None, None] * sd[other][..., None])
         keep = np.abs(values) > bound
         kept = np.argwhere(keep).astype(np.int32)  # 32-bit indices, to save memory
         a, parity, b, other_parity, gap = kept.T[..., None]

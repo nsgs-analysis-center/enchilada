@@ -5,6 +5,8 @@ here is (K N, K N): channel by channel, then in time order or, on a WDM grid, in
 the order of the raveled coefficient array.
 """
 
+from copy import deepcopy
+
 import numpy as np
 import pytest
 from domania.wilson.grid import cells
@@ -126,6 +128,13 @@ class TestNumerics:
         assert_close(dense(built), w @ in_time(c) @ w.T)
         np.testing.assert_allclose(
             transform(built, "frequency").blocks, c, rtol=0, atol=1e-12 * abs(c).max()
+        )
+        zero_lag = in_time(c).reshape(count, N, count, N)[:, 0, :, 0]
+        np.testing.assert_allclose(
+            transform(built, "time").blocks,
+            np.broadcast_to(zero_lag[..., None], (count, count, N)),
+            rtol=0,
+            atol=1e-12 * abs(zero_lag).max(),
         )
 
     @pytest.mark.parametrize("target", SHAPES)
@@ -249,7 +258,11 @@ def test_wrong_settings_are_refused():
 
 @pytest.mark.parametrize(
     "cell, value, match",
-    [((3, 3), 0.0, "positive variances"), ((3, 4), 0.1, "symmetric")],
+    [
+        ((3, 3), 0.0, "positive variances"),
+        ((3, 3), -1.0, "positive variances"),
+        ((3, 4), 0.1, "symmetric"),
+    ],
 )
 def test_variances_and_symmetry_are_checked(cell, value, match):
     matrices = list(example().same_band)
@@ -266,13 +279,16 @@ def test_the_arrays_are_shared_and_read_only():
     assert covariance.same_band[1].data is given[1].data
     for name in ("data", "indices", "indptr"):
         assert not getattr(given[1], name).flags.writeable
+    assert not covariance.next_band[0].data.flags.writeable
+    assert deepcopy(covariance) is covariance
 
 
 def test_to_diagonal_keeps_the_channel_matrix_of_each_cell():
-    diagonal = example().to_diagonal()
-    matrix = dense(example()).reshape(2, N, 2, N)
+    covariance = stationary(spectra(3), (8, 32))
+    diagonal = covariance.to_diagonal()
+    matrix = dense(covariance).reshape(3, N, 3, N)
     np.testing.assert_array_equal(
-        diagonal.blocks, np.einsum("apbp->abp", matrix).reshape(2, 2, 8, 32)
+        diagonal.blocks, np.einsum("apbp->abp", matrix).reshape(3, 3, 8, 32)
     )
     assert diagonal.to_diagonal() is diagonal
 
@@ -282,6 +298,7 @@ def test_sums():
     total = one + two
     np.testing.assert_allclose(dense(total), dense(one) + dense(two), rtol=1e-15)
     assert total.cutoff == 1e-5
+    assert (two + one).cutoff == 1e-5
     diagonal = two.to_diagonal()
     for mixed in (one + diagonal, diagonal + one):
         np.testing.assert_allclose(
@@ -292,7 +309,31 @@ def test_sums():
         off_diagonal = dense(mixed) - dense(one)
         assert np.count_nonzero(off_diagonal) == 4 * N
         assert mixed.next_band[0] is one.next_band[0]
+        assert mixed.cutoff == 1e-3
     with pytest.raises(ValueError, match="only on one grid"):
         one + stationary(spectra(2), (32, 8))
+    with pytest.raises(ValueError, match="one channel order"):
+        one + rebuilt(one, channel_names=("E", "A"))
     with pytest.raises(TypeError, match="unsupported operand"):
         one + 1.0
+
+
+def test_from_bands_refuses_a_nan_off_the_diagonal():
+    sizes = [2 * n for n in (16, 32, 32, 32, 32, 32, 32, 32, 16)]
+    wdm = grid_of((8, 32))
+
+    def bands(same_at, next_at):
+        for m, size in enumerate(sizes):
+            same = np.eye(size)
+            following = np.zeros((size, sizes[m + 1])) if m < 8 else None
+            if m == same_at:
+                same[0, 1] = same[1, 0] = np.nan
+            if m == next_at:
+                following[0, 0] = np.nan
+            yield same, following
+
+    for same_at, next_at in ((2, None), (None, 2)):
+        with pytest.raises(ValueError, match="finite"):
+            BlockTridiagonalCovariance.from_bands(
+                bands(same_at, next_at), channel_names=("A", "E"), grid=wdm
+            )

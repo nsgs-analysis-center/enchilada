@@ -204,7 +204,8 @@ def _check(
 
 def _sparse(matrix: np.ndarray, bound: np.ndarray) -> csr_array:
     """The entries of a dense matrix that exceed ``bound`` in magnitude."""
-    return csr_array(np.where(np.abs(matrix) > bound, matrix, 0.0))
+    # NaN compares False, so it is kept for the constructor to refuse.
+    return csr_array(np.where(np.abs(matrix) <= bound, 0.0, matrix))
 
 
 def _cell_matrices(covariance: Covariance) -> Iterator[csr_array]:
