@@ -13,8 +13,9 @@ A noise block may publish one of two kinds of covariance:
 - **Block-tridiagonal:** the new `BlockTridiagonalCovariance`, on a WDM grid.
   It holds the covariance between any two cells in the same frequency band or
   in neighbouring bands, for every pair of channels. Stationary noise has
-  exactly this form on every WDM grid, cross terms included, and slowly varying
-  noise has it to rounding in the cases measured.
+  exactly this form on every WDM grid, cross terms included. Slowly varying
+  noise has it closely: to rounding for slow gains on stationary noise, and
+  less well as the variation gets faster (section 11).
 
 enchilada holds, checks, sums and translates both kinds and hands them to
 blocks. It computes no likelihood, solve or log-determinant.
@@ -98,9 +99,11 @@ The constructor checks, with `ValueError` unless noted:
 whole matrix, which costs as much as the factorisation in the user's
 likelihood; the class docstring says so.
 
-**It does not copy.** The object keeps read-only views, and the caller must
-not write to the arrays afterwards. `copy.copy` and `copy.deepcopy` return the
-object itself. Pickling restores read-only arrays without checking again, as
+**It does not copy.** It marks the caller's own arrays read-only and keeps
+them, so a later write raises. A write through some other view of the same
+memory cannot be detected and is the caller's error: the Wheel may already
+have used the old values. To change a covariance, build a new one.
+`copy.copy` and `copy.deepcopy` return the object itself. Pickling restores read-only arrays without checking again, as
 `Covariance` does. Equality is identity.
 
 ### Methods
@@ -163,9 +166,11 @@ different bins or samples are left out. For stationary noise there are none
 between bins. For time-varying noise between bins, and for any coloured noise
 between samples, there are, and judging that approximation is the block's job.
 
-**Translating only on change.** The Wheel caches a translated block-tridiagonal
-sum by target grid (and, for a noise block, by which block is left out). The
-cache is emptied whenever the noise sum changes.
+**Working only on change.** The Wheel caches each block-tridiagonal covariance
+it hands out, by target grid and by which noise block is left out of the sum.
+That covers translations, and also the left-out sums on the home grid, which
+`NoiseSum.excluding` would otherwise rebuild on every visit. The cache is
+emptied whenever the noise sum changes.
 
 **Sharing.** Blocks otherwise receive independent copies; a block-tridiagonal
 covariance is the exception. `wheel.covariance`, the ledger and the block
@@ -235,8 +240,11 @@ domania's builder is not used: it takes one real, non-negative spectrum.
 the class. `BlockState.covariance`, the `Block` protocol, `L1Data.block_state`,
 `wheel.covariance`, `L2Data.covariance` and `FixedNoiseBlock` use it.
 
-At run time, existing blocks behave as before. Under a static type checker, a
-block that annotates its input `Covariance | None` no longer matches the
+At run time, existing blocks behave as before in two cases: when all the noise
+is diagonal, and when the block is on a time or frequency grid. A block on a
+WDM grid that reads `.pair` or `.blocks` raises `AttributeError` once a noise
+block publishes the new kind; calling `to_diagonal()` first is the fix. Under
+a static type checker, any block that annotates its input `Covariance | None` no longer matches the
 `Block` protocol and needs `AnyCovariance | None`. The repository's own blocks
 are updated, and the changelog says so.
 
@@ -283,15 +291,15 @@ Accuracy is checked against dense matrices on small grids (N <= 512, including
 
 Behaviour:
 
-- every construction check; arrays not copied; read-only; `deepcopy` returns
-  the object; pickling round-trips;
+- every construction check; arrays not copied; a write to a caller's array
+  afterwards raises; `deepcopy` returns the object; pickling round-trips;
 - sums of every combination, in both orders, and the refusals;
 - an all-diagonal campaign with the new numerics patched to raise: it runs, and
   the existing suite passes, with only type annotations edited;
 - each row of section 3's tables;
 - republishing the same object does no checks, translation or sum;
-- two blocks on one grid share one translation, and a new publication causes a
-  new one;
+- two blocks on one grid share one translation, a left-out sum is formed once,
+  and a new publication causes new ones;
 - a failed publication leaves the campaign as it was;
 - `check_block` and `L2Data` with a block-tridiagonal noise block;
 - typing: the consumer test covers the new type and the re-annotated blocks.
@@ -309,6 +317,17 @@ Measured with a prototype on matrices of 0.3 to 2.4 GB: building, 1 to 2 s per
 GB; translating between WDM grids, 2 to 9 s per GB. At 39 GB that extrapolates
 to one to six minutes per translation. Publishing on the home grid costs none.
 
+That table is for one matrix. A campaign with one block-tridiagonal noise
+block on the home grid holds one, because the ledger and the sum share it. It
+holds another for each of these:
+
+- publishing off the home grid (the original beside its translation);
+- each other WDM grid a block asks for;
+- each further block-tridiagonal noise block, plus the sums that combine them
+  (a diagonal noise block adds only a new `same_band`, half a matrix).
+
+While a new publication is being adopted, the old and the new are both held.
+
 ## 11. Evidence
 
 Errors from the prototype, on records of 128 to 512 samples:
@@ -316,14 +335,19 @@ Errors from the prototype, on records of 128 to 512 samples:
 | Check | Error |
 |---|---|
 | builder vs dense | 4e-15 |
-| WDM to WDM, stationary with complex cross terms, K = 2 and 3 | 1e-14 |
-| WDM to WDM, slow gains (one cycle per record, 30 %) | 1e-14 |
-| WDM to WDM, fast gains (three cycles) or a delay drifting 0.1 column | 2e-4 |
-| WDM to WDM, a delay drifting one full column | up to 0.8: this noise is not block-tridiagonal |
 | to frequency and to time, stationary and slow gains | 1e-14 |
 
-The WDM-to-WDM rows are relative to the cells' standard deviations, the others
-to the largest entry.
+| WDM to WDM | Error in the blocks kept | Largest correlation left out |
+|---|---|---|
+| stationary with complex cross terms, K = 2 and 3 | 1e-14 | 2e-15 |
+| slow gains (one cycle per record, 30 %) | 1e-14 | 2e-15 |
+| fast gains (three cycles per record) | 2e-4 | 1e-4 |
+| a delay drifting 0.1 column | 2e-4 | 6e-3 |
+| a delay drifting one full column | up to 0.8 | 0.8: not block-tridiagonal |
+
+"Left out" is what the true covariance has beyond neighbouring bands on either
+grid. The second table is relative to the cells' standard deviations, the first
+to the largest entry. LISA's own drift rates have not been measured.
 
 ## 12. Out of scope
 
