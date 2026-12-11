@@ -297,6 +297,7 @@ def test_the_arrays_are_shared_and_read_only():
     copied = pickle.loads(pickle.dumps(covariance))
     assert not copied.same_band[0].data.flags.writeable
     np.testing.assert_array_equal(dense(copied), dense(covariance))
+    assert copied.cutoff == covariance.cutoff
 
 
 def test_the_indices_are_sorted_before_they_are_frozen():
@@ -357,11 +358,41 @@ def test_from_bands_refuses_a_nan_off_the_diagonal(cell):
         from_dense(matrix, (8, 32))
 
 
-def test_from_bands_refuses_an_asymmetric_same_band_matrix():
+@pytest.mark.parametrize("size", [0.5, 1e-6])
+def test_from_bands_refuses_an_asymmetric_same_band_matrix(size):
     matrix = dense(example())
-    matrix[100, 101] += 0.5 * matrix[100, 100]  # one side only: a transposed block
+    matrix[100, 101] += size * matrix[100, 100]  # one side only: a transposed block
     with pytest.raises(ValueError, match="must be symmetric"):
         from_dense(matrix, (8, 32))
+
+
+def test_from_bands_drops_both_halves_of_a_pair_at_the_cutoff():
+    matrix = dense(example())
+    sd = np.sqrt(np.diag(matrix))
+    matrix[100, 101] = 1e-3 * sd[100] * sd[101] * (1 + 1e-12)
+    matrix[101, 100] = 1e-3 * sd[100] * sd[101] * (1 - 1e-12)
+    from_dense(matrix, (8, 32), cutoff=1e-3)
+
+
+def test_a_steep_spectrum_moves_to_a_finer_grid():
+    n, f = 4096, np.fft.rfftfreq(4096, 1 / FS)
+    spectrum = Covariance(
+        (np.maximum(f / f[-1], 1e-3) ** -10.0)[None, None],
+        channel_names=("A",),
+        grid=Grid("frequency", n, FS),
+    )
+
+    def built(divisions):
+        return BlockTridiagonalCovariance.stationary(
+            spectrum, num_frequency_divisions=divisions, cutoff=0.0
+        )
+
+    moved, direct = transform(built(64), "wdm", num_frequency_divisions=128), built(128)
+    for band in (1, 2, 3):
+        expected = direct.same_band[band].toarray()
+        sd = np.sqrt(np.diag(expected))
+        error = np.abs(moved.same_band[band].toarray() - expected)
+        assert np.all(error <= 1e-5 * np.outer(sd, sd))
 
 
 def test_from_bands_refuses_a_next_band_matrix_for_the_last_band():

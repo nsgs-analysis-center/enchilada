@@ -183,7 +183,11 @@ def translated_bands(
             count, _, rows, columns = blocks.shape
             return blocks.swapaxes(1, 2).reshape(count * rows, count * columns)
 
-        return with_band(p), with_band(p + 1) if p + 1 < new.num_bands else None
+        same = with_band(p)
+        # T C T^T is symmetric only to rounding, which a far stronger neighbouring
+        # source band can push past from_bands' tolerance.
+        same = 0.5 * (same + same.T)
+        return same, with_band(p + 1) if p + 1 < new.num_bands else None
 
     return map(target_band, range(new.num_bands))
 
