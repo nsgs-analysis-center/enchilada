@@ -373,6 +373,10 @@ class Covariance:
                 f"{data.grid}"
             )
 
+    def to_diagonal(self) -> "Covariance":
+        """Itself; a `BlockTridiagonalCovariance` gives its cells' matrices."""
+        return self
+
     # ---- arithmetic -------------------------------------------------------
 
     def __add__(self, other: object) -> "Covariance":

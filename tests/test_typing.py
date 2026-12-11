@@ -374,7 +374,9 @@ def test_public_surface_is_pinned():
     import enchilada
 
     assert enchilada.__all__ == [
+        "AnyCovariance",
         "Block",
+        "BlockTridiagonalCovariance",
         "Covariance",
         "FixedNoiseBlock",
         "Grid",

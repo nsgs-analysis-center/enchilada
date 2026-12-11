@@ -3,6 +3,7 @@ from importlib.metadata import PackageNotFoundError, version
 
 from enchilada.block import Block
 from enchilada.block_state import BlockState
+from enchilada.block_tridiagonal import AnyCovariance, BlockTridiagonalCovariance
 from enchilada.covariance import Covariance
 from enchilada.data import L1Data
 from enchilada.domains import Grid, WDMGrid
@@ -21,7 +22,9 @@ except PackageNotFoundError:  # pragma: no cover - source tree without install
     __version__ = "0+unknown"
 
 __all__ = [
+    "AnyCovariance",
     "Block",
+    "BlockTridiagonalCovariance",
     "Covariance",
     "FixedNoiseBlock",
     "Grid",

@@ -6,7 +6,9 @@ from typing import overload
 
 from enchilada._spectral import translate_blocks
 from enchilada._transforms import transform_channels
+from enchilada._wdm_bands import bin_covariance, translated_bands
 from enchilada.block_state import BlockState, check_on_grid
+from enchilada.block_tridiagonal import AnyCovariance, BlockTridiagonalCovariance
 from enchilada.covariance import Covariance
 from enchilada.data import L1Data
 from enchilada.domains import Grid, WDMGrid, resolve_wdm_grid
@@ -68,14 +70,25 @@ def transform(
 ) -> Covariance: ...
 
 
+@overload
 def transform(
-    value: L1Data | BlockState | Covariance,
+    value: BlockTridiagonalCovariance,
     target_domain: str,
     *,
     num_frequency_divisions: int | None = None,
     num_time_divisions: int | None = None,
     reference_data: L1Data | None = None,
-) -> L1Data | BlockState | Covariance:
+) -> AnyCovariance: ...
+
+
+def transform(
+    value: L1Data | BlockState | AnyCovariance,
+    target_domain: str,
+    *,
+    num_frequency_divisions: int | None = None,
+    num_time_divisions: int | None = None,
+    reference_data: L1Data | None = None,
+) -> L1Data | BlockState | AnyCovariance:
     """Return an independent representation of data, a block state or a covariance.
 
     Args:
@@ -112,6 +125,11 @@ def transform(
     over a column and, the record being read as periodic, its two ends match;
     sharper variations are smoothed, and only the DC and Nyquist rows stay
     exact. The same grid in and out returns ``value.copy()``.
+
+    A BlockTridiagonalCovariance becomes another one on a different WDM grid, by
+    the exact linear map cut to neighbouring bands and to correlations above its
+    cutoff. On a frequency grid it becomes a Covariance with each bin's exact
+    channel matrix; on a time grid, what ``value.to_diagonal()`` becomes.
     """
     if target_domain not in L1Data.DOMAINS:
         raise ValueError(f"target_domain must be one of {L1Data.DOMAINS}")
@@ -181,7 +199,7 @@ def transform(
                 target_wdm_grid=grid,
             )
         return replace(source_state, template=signal)
-    if isinstance(value, Covariance):
+    if isinstance(value, AnyCovariance):
         source_grid = value.grid
         target_grid = Grid(
             target_domain,
@@ -195,6 +213,8 @@ def transform(
                 num_time_divisions,
             ),
         )
+        if isinstance(value, BlockTridiagonalCovariance):
+            return _block_tridiagonal_on_grid(value, target_grid)
         if target_grid == source_grid:
             return value.copy()
         return Covariance(
@@ -203,6 +223,25 @@ def transform(
             grid=target_grid,
         )
     raise TypeError("transform expects L1Data, BlockState or Covariance")
+
+
+def _block_tridiagonal_on_grid(
+    covariance: BlockTridiagonalCovariance, grid: Grid
+) -> AnyCovariance:
+    channel_names = covariance.channel_names
+    if grid == covariance.grid:
+        return covariance
+    if grid.data_domain == "wdm":
+        return BlockTridiagonalCovariance.from_bands(
+            translated_bands(covariance, grid),
+            channel_names=channel_names,
+            grid=grid,
+            cutoff=covariance.cutoff,
+        )
+    if grid.data_domain == "frequency":
+        blocks = bin_covariance(covariance)
+        return Covariance(blocks, channel_names=channel_names, grid=grid)
+    return transform(covariance.to_diagonal(), "time")
 
 
 def _data_on_grid(data: L1Data, grid: Grid) -> L1Data:

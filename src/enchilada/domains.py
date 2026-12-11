@@ -52,6 +52,19 @@ class WDMGrid:
         """Number of samples in the underlying real time series."""
         return self.num_frequency_divisions * self.num_time_divisions
 
+    def band_index(self, band: int) -> tuple[int, slice]:
+        """Where band 0 (DC) to Nf (Nyquist) sits in a coefficient array.
+
+        ``values[wdm_grid.band_index(m)]`` is band ``m`` in time order.
+        """
+        if not 0 <= band <= self.num_frequency_divisions:
+            raise ValueError(f"band must be 0 to {self.num_frequency_divisions}")
+        if band == 0:
+            return 0, slice(0, None, 2)
+        if band == self.num_frequency_divisions:
+            return 0, slice(1, None, 2)
+        return band, slice(None)
+
 
 @dataclass(frozen=True)
 class Grid:
