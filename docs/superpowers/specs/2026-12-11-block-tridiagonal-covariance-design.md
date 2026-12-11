@@ -1,7 +1,7 @@
 # Block-tridiagonal noise covariances
 
 **Date:** 2026-12-11
-**Status:** approved design, spec awaiting review
+**Status:** approved 2026-12-11; amended the same day for sparse storage
 **Builds on:** `docs/superpowers/specs/2026-11-21-wdm-home-grid-design.md` (PR #15, home grid and covariance translation)
 
 ## Summary
@@ -15,7 +15,8 @@ A noise block may publish one of two kinds of covariance:
   in neighbouring bands, for every pair of channels. Stationary noise has
   exactly this form on every WDM grid, cross terms included. Slowly varying
   noise has it closely: to rounding for slow gains on stationary noise, and
-  less well as the variation gets faster (section 11).
+  less well as the variation gets faster (section 11). It is stored as sparse
+  matrices, because for LISA noise most of its entries are negligible.
 
 enchilada holds, checks, sums and translates both kinds and hands them to
 blocks. It computes no likelihood, solve or log-determinant.
@@ -35,6 +36,10 @@ to every diagonal covariance.
 - "Do not implement any likelihoods. These are implemented by the user."
 - "We definitely need the cross terms to be possibly used in all scenarios."
 - Gaps and masked cells come later.
+- "Can we use sparse matrices for the block diagonal versions? That should
+  reduce the memory footprint." Approved 2026-12-11: `scipy.sparse` storage with
+  a cutoff on correlations, 1e-8 unless a noise block sets its own, and
+  arithmetic one band at a time so the full dense matrix never exists.
 - Approved 2026-12-11: translation by the exact map between WDM grids (section
   4) in place of reading a spectrum back, and no check of positive
   definiteness.
@@ -44,29 +49,52 @@ to every diagonal covariance.
 ```python
 @dataclass(frozen=True, eq=False)
 class BlockTridiagonalCovariance:
-    same_band: tuple[np.ndarray, ...]            # Nf + 1 arrays
-    next_band: tuple[np.ndarray, ...]            # Nf arrays
+    same_band: tuple[csr_array, ...]             # Nf + 1 sparse matrices
+    next_band: tuple[csr_array, ...]             # Nf sparse matrices
     channel_names: tuple[str, ...]               # keyword only
     grid: Grid                                   # keyword only, a WDM grid
+    cutoff: float = 1e-8                         # keyword only
 ```
 
 Band `m` runs from 0 (DC) to `Nf` (Nyquist). It has `n_m` cells, in order of
 increasing column: `n_m = Nt`, except `Nt / 2` in bands 0 and `Nf`, which have
 cells at even columns only.
 
-| Array | Shape | Entry `[a, b, i, j]` |
-|---|---|---|
-| `same_band[m]` | `(K, K, n_m, n_m)` | E[x_a(band m, cell i) x_b(band m, cell j)] |
-| `next_band[m]` | `(K, K, n_m, n_{m+1})` | E[x_a(band m, cell i) x_b(band m+1, cell j)] |
+Let `w_m` be band `m`'s coefficients listed channel by channel, so that cell
+`i` of channel `a` is entry `a * n_m + i`.
 
-Channels `a`, `b` follow `channel_names`, as in `Covariance.blocks`. The entry
-from band `m + 1` back to band `m` is not stored: it is
-`next_band[m][b, a, j, i]`, with the channels swapped as well as the cells. For
-`a != b` it is not the transpose of the pair's own `next_band[m][a, b]`. Any
-two cells two or more bands apart have covariance zero.
+| Matrix | Shape | Meaning |
+|---|---|---|
+| `same_band[m]` | `(K n_m, K n_m)` | E[w_m w_m^T] |
+| `next_band[m]` | `(K n_m, K n_{m+1})` | E[w_m w_{m+1}^T] |
+
+Channels follow `channel_names`, as in `Covariance.blocks`. The covariance of
+band `m + 1` with band `m` is not stored: it is `next_band[m].T`. Any two cells
+two or more bands apart have covariance zero.
+
+(The first version of this spec had dense arrays of shape `(K, K, n_m, n_m')`.
+`scipy.sparse` matrices have two dimensions. The layout above also makes the
+block back to the previous band a plain transpose, where the dense one needed
+the channels swapped as well as the cells.)
 
 Units are those of `Covariance` on a WDM grid: squared WDM coefficients, so
 white noise of one-sided PSD `S` has variance `S / 2`.
+
+### The cutoff
+
+Few entries of a real covariance are exactly zero, so something has to say
+which ones to leave out: those whose correlation, `|E[x y]| / (sd_x sd_y)`, is at or
+below `cutoff`.
+
+- **Who drops entries:** whatever computes blocks, that is `from_bands`, the
+  stationary builder and a translation to another WDM grid. Each does so last,
+  on the finished symmetric blocks. The constructor and sums never drop any.
+- **Which value applies:** the builders take it as an argument. A translation
+  uses its source's. A sum carries the smaller of its operands' values; with a
+  diagonal operand, the block-tridiagonal one's.
+- **Range:** `0 <= cutoff < 1`. Zero keeps every entry that is not exactly 0.
+
+Too large a cutoff makes the matrix lose positive definiteness (section 11).
 
 ### Cells in a data array
 
@@ -88,23 +116,46 @@ The constructor checks, with `ValueError` unless noted:
 
 - `grid` is a `Grid` (else `TypeError`) with `data_domain == "wdm"`;
 - `channel_names` by the rule `Covariance` uses;
-- `same_band` and `next_band` are tuples or lists of `Nf + 1` and `Nf` numpy
-  arrays (else `TypeError`) of the shapes above;
-- every array is `float64` (else `TypeError`) and finite;
+- `cutoff` is a real number (else `TypeError`) in range;
+- `same_band` and `next_band` are tuples or lists (else `TypeError`) of `Nf + 1`
+  and `Nf` `csr_array`s (else `TypeError`) of the shapes above;
+- every matrix is `float64` (else `TypeError`), finite, and in canonical form
+  (sorted columns, no duplicates);
 - every variance is positive;
-- `same_band[m]` is symmetric: `[a, b, i, j]` and `[b, a, j, i]` agree to
-  1e-10 of the product of the two cells' standard deviations.
+- `same_band[m]` is symmetric to 1e-10 of the product of the two cells'
+  standard deviations.
 
 **It does not check positive definiteness.** That takes a factorisation of the
 whole matrix, which costs as much as the factorisation in the user's
 likelihood; the class docstring says so.
 
-**It does not copy.** It marks the caller's own arrays read-only and keeps
-them, so a later write raises. A write through some other view of the same
-memory cannot be detected and is the caller's error: the Wheel may already
-have used the old values. To change a covariance, build a new one.
-`copy.copy` and `copy.deepcopy` return the object itself. Pickling restores read-only arrays without checking again, as
-`Covariance` does. Equality is identity.
+**It does not copy.** It keeps the caller's `data`, `indices` and `indptr`
+arrays in `csr_array`s of its own and marks them read-only, so a later write
+raises: scipy refuses every in-place change of a matrix with read-only arrays,
+and its arithmetic, slicing and solvers work on one. Two ways around it cannot
+be detected and are the caller's error: a write through some other view of the
+same memory, and rebinding an attribute of a shared matrix
+(`matrix.data = ...`). To change a covariance, build a new one. `copy.copy` and
+`copy.deepcopy` return the object itself. Pickling restores read-only arrays
+without checking again, as `Covariance` does. Equality is identity.
+
+### From dense blocks
+
+```python
+BlockTridiagonalCovariance.from_bands(
+    bands, *, channel_names, grid, cutoff=1e-8
+)
+```
+
+`bands` yields a pair of real arrays for each band `m = 0..Nf`: the block with
+itself, `(K, K, n_m, n_m)`, and with the next band, `(K, K, n_m, n_{m+1})` or
+None in the last. Entry `[a, b, i, j]` is cell `i` of channel `a` with cell `j`
+of channel `b`. Given a generator, it holds the dense blocks of two bands at a
+time. This is how a noise block fills in a time-varying covariance.
+
+It checks shapes, finiteness, variances and symmetry per band, and removes the
+rounding in the symmetry before dropping entries, so that it never keeps one of
+two mirrored entries.
 
 ### Methods
 
@@ -117,6 +168,7 @@ have used the old values. To change a covariance, build a new one.
 
 Reading an attribute the class lacks raises `AttributeError` with a pointer to
 `to_diagonal()`, because that is what a block written for `Covariance` hits.
+Static type checkers still see an unknown attribute.
 
 ## 2. Sums
 
@@ -127,8 +179,9 @@ Reading an attribute the class lacks raises `AttributeError` with a pointer to
 | either mixture | block-tridiagonal: the diagonal one is added to the diagonals of `same_band`; `next_band` is shared, not copied |
 
 Both operands need the same grid and channel order, with today's error
-messages. A sum is checked for finite values only; symmetry and positive
-variances carry over from the operands.
+messages. A sum keeps every entry either operand stores. It is checked for
+finite values only; symmetry and positive variances carry over from the
+operands.
 
 `Covariance.__add__` already returns `NotImplemented` for an unknown type, so
 the new class supplies `__add__` and `__radd__` and `NoiseSum` needs no new
@@ -168,13 +221,14 @@ between samples, there are, and judging that approximation is the block's job.
 
 **Working only on change.** The Wheel caches each block-tridiagonal covariance
 it hands out, by target grid and by which noise block is left out of the sum.
-That covers translations, and also the left-out sums on the home grid, which
-`NoiseSum.excluding` would otherwise rebuild on every visit. The cache is
-emptied whenever the noise sum changes.
+That covers translations to all three domains, and also the left-out sums on
+the home grid, which `NoiseSum.excluding` would otherwise rebuild on every
+visit. The cache is emptied whenever the noise sum changes.
 
 **Sharing.** Blocks otherwise receive independent copies; a block-tridiagonal
 covariance is the exception. `wheel.covariance`, the ledger and the block
-inputs all hand out the same read-only object.
+inputs all hand out the same read-only object. A `Covariance` made from one for
+a block on a time or frequency grid is still copied.
 
 ## 4. Translation
 
@@ -196,7 +250,8 @@ orthogonal matrix `T`, whose block from source band `m` to target band `p` is
 It vanishes unless the two bands overlap in frequency. The result is
 `T C T^T`, keeping the blocks with target bands at most one apart.
 
-- For stationary noise nothing is dropped and the result is exact.
+- For stationary noise the bands left out hold nothing, so the result is exact
+  up to the source's cutoff.
 - For time-varying noise the only error is what falls outside neighbouring
   bands, on the source grid (never published) or on the target grid (dropped).
 
@@ -211,14 +266,19 @@ made exactly Hermitian, and real at DC and Nyquist. The array is real when
 spectrum (both E[X X^H] and E[X X^T]), by one inverse FFT per channel pair.
 
 A translated `Covariance` goes through `Covariance`'s constructor, so a result
-that is not positive definite at some point raises `ValueError` there.
+that is not positive definite at some point raises `ValueError` there. The
+message names the cutoff, the likely cause.
+
+**One band at a time.** Every block in use is made dense, multiplied, and
+dropped; a target band is made sparse as soon as no later source band reaches
+it. So memory is that of the sparse matrices, and run time that of dense ones.
 
 ## 5. Building a stationary covariance
 
 ```python
 BlockTridiagonalCovariance.stationary(
     spectrum: Covariance, *,
-    num_frequency_divisions=None, num_time_divisions=None,
+    num_frequency_divisions=None, num_time_divisions=None, cutoff=1e-8,
 )
 ```
 
@@ -227,6 +287,10 @@ With its array `c` (shape `(K, K, bins)`), the block between bands `m` and
 `m'` is
 
     (1 / N^2) Re[ A_m^H diag(eta c_ab) A_m' ]
+
+Entries in it depend on two columns only through their parities and their
+separation, so one inverse FFT per pair of parities gives them all, and the
+builder makes nothing dense.
 
 The conjugate is on the row's atoms. Swapping it gives the covariance of the
 conjugate spectrum, which is a different matrix for complex cross terms. The
@@ -244,9 +308,9 @@ At run time, existing blocks behave as before in two cases: when all the noise
 is diagonal, and when the block is on a time or frequency grid. A block on a
 WDM grid that reads `.pair` or `.blocks` raises `AttributeError` once a noise
 block publishes the new kind; calling `to_diagonal()` first is the fix. Under
-a static type checker, any block that annotates its input `Covariance | None` no longer matches the
-`Block` protocol and needs `AnyCovariance | None`. The repository's own blocks
-are updated, and the changelog says so.
+a static type checker, any block that annotates its input `Covariance | None`
+no longer matches the `Block` protocol and needs `AnyCovariance | None`. The
+repository's own blocks are updated, and the changelog says so.
 
 ## 7. Campaign files
 
@@ -254,7 +318,9 @@ The file format does not change: files hold parameters, not covariances.
 `L2Data.covariance` and `L2Data.states` work with both kinds through
 `transform` and `+`. `check_block` compares a rebuilt block-tridiagonal
 covariance to the published one at `check_block`'s tolerance (1e-9 of the two
-cells' standard deviations).
+cells' standard deviations) plus the larger of the two cutoffs. Two builds that
+differ by rounding may disagree on an entry at the cutoff, which is then kept
+in one and dropped in the other.
 
 ## 8. Files
 
@@ -263,7 +329,7 @@ cells' standard deviations).
 | `src/enchilada/block_tridiagonal.py` | new: the class and `AnyCovariance` |
 | `src/enchilada/_wdm_bands.py` | new, private: atoms, WDM-to-WDM map, per-bin and per-sample matrices, stationary builder |
 | `domains.py` | `WDMGrid.band_index` |
-| `covariance.py` | `Covariance.to_diagonal` |
+| `covariance.py` | `Covariance.to_diagonal`; the layout checks both kinds share |
 | `translation.py` | `transform` overload |
 | `wheel.py` | publication, republication, hand-out, cache |
 | `_sum_tree.py`, `block.py`, `block_state.py`, `data.py`, `fixed_noise.py`, `l2.py` | type hints, error messages, docstrings |
@@ -271,12 +337,16 @@ cells' standard deviations).
 | `__init__.py` | exports |
 | README, CHANGELOG | the second kind, the layout of one band's matrix, the cost table, the re-annotation note |
 
-`examples/` blocks change annotations only.
+| `tests/dense_wdm.py` | new: dense matrices the accuracy tests compare with |
+| `tests/test_block_tridiagonal.py`, `test_wdm_bands.py`, `test_wheel_block_tridiagonal.py` | new: the class, the numerics, the campaign |
+
+Blocks in `examples/` and `forge/` change annotations and call `to_diagonal()`
+before reading variances, which changes nothing at run time.
 
 ## 9. Tests
 
 Accuracy is checked against dense matrices on small grids (N <= 512, including
-`Nf = 2` and `Nt = 8`), with K = 1, 2 and 3:
+`Nf = 2` and `Nt = 8`), with K = 1, 2 and 3 and `cutoff=0`:
 
 - the builder against `W C W^T` with real negative and complex cross spectra:
   1e-12;
@@ -286,16 +356,19 @@ Accuracy is checked against dense matrices on small grids (N <= 512, including
 - to frequency and to time, against the truth: 1e-12;
 - the sign of the cross terms, against a delayed copy of one channel that
   shares no code with the builder;
-- controls that must fail: the conjugate on the column's atoms, and the lower
-  block taken as the pair's own transpose.
+- a control that must fail: the conjugate spectrum against that delay.
 
 Behaviour:
 
+- the cutoff: the builder keeps exactly the entries above it; a translation
+  uses its source's; one too large for a spectrum raises and is named;
 - every construction check; arrays not copied; a write to a caller's array
   afterwards raises; `deepcopy` returns the object; pickling round-trips;
+- `from_bands` holds the blocks of at most two bands at a time;
 - sums of every combination, in both orders, and the refusals;
 - an all-diagonal campaign with the new numerics patched to raise: it runs, and
-  the existing suite passes, with only type annotations edited;
+  the existing suite passes, with only annotations, error messages and the list
+  of exports edited;
 - each row of section 3's tables;
 - republishing the same object does no checks, translation or sum;
 - two blocks on one grid share one translation, a left-out sum is formed once,
@@ -306,20 +379,41 @@ Behaviour:
 
 ## 10. Cost
 
-Storage is 18 N Nt numbers for three channels and 2 N Nt for one:
+A stored entry takes 12 bytes. How many there are depends on the spectrum and
+the grid. Measured on the final design, for stationary TDI 2.0 noise
+(equal arms) in three channels of 2^20 samples, at the default cutoff:
 
-| 2^20 samples | One channel | Three channels |
-|---|---|---|
-| Nf = 512, Nt = 2048 | 34 GB | 309 GB |
-| Nf = 4096, Nt = 256 | 4.3 GB | 39 GB |
+| Grid | Dense size | X, Y, Z | A, E, T |
+|---|---|---|---|
+| Nf = 4096, Nt = 256 | 39 GB | 9.3 GB | 3.6 GB |
+| built in (peak memory) | | 16 s (10.4 GB) | 7 s (4.3 GB) |
+| Nf = 512, Nt = 2048 | 309 GB | 13.4 GB | 5.1 GB |
+| built in (peak memory) | | 24 s (15.4 GB) | 9 s (6.4 GB) |
 
-Measured with a prototype on matrices of 0.3 to 2.4 GB: building, 1 to 2 s per
-GB; translating between WDM grids, 2 to 9 s per GB. At 39 GB that extrapolates
-to one to six minutes per translation. Publishing on the home grid costs none.
+Checking a publication takes 1 to 2 s, adding a diagonal covariance 1 to 4 s,
+and `to_diagonal()` about 1 s.
 
-That table is for one matrix. A campaign with one block-tridiagonal noise
-block on the home grid holds one, because the ledger and the sum share it. It
-holds another for each of these:
+Translating is slower, since each band is dense in turn. For X, Y, Z on the
+4096 x 256 grid:
+
+| To | Time |
+|---|---|
+| another WDM grid | 72 s |
+| frequency | 65 s |
+| time | 11 min |
+
+Other work was running on the machine, most of all during the last of these.
+Scaling up from a matrix an eighth the size gives 6 minutes for
+it. A campaign whose block-tridiagonal noise changes every cycle pays this every
+cycle for each grid its blocks use.
+
+That time follows the dense size, so on the 512 x 2048 grid expect about eight
+times as long (extrapolated). `from_bands` takes 1 to 1.5 s per dense GB, not
+counting the caller's own work. Publishing on the home grid translates nothing.
+
+A campaign with one block-tridiagonal noise block on the home grid holds one
+matrix, because the ledger and the sum share it. It holds another for each of
+these:
 
 - publishing off the home grid (the original beside its translation);
 - each other WDM grid a block asks for;
@@ -349,11 +443,30 @@ Errors from the prototype, on records of 128 to 512 samples:
 grid. The second table is relative to the cells' standard deviations, the first
 to the largest entry. LISA's own drift rates have not been measured.
 
+What the cutoff costs, for stationary TDI 2.0 noise (equal arms): the largest
+relative error in the variance of any combination of the three channels at any
+frequency, on a 128 x 256 grid after translation to frequency.
+
+| Cutoff | X, Y, Z | A, E, T |
+|---|---|---|
+| 1e-6 | 5e-1 | 1e-1 |
+| 1e-8 | 3e-3 | 1e-3 |
+| 1e-10 | 2e-5 | 1e-5 |
+| 0 | 7e-11 | 2e-11 |
+
+The worst case is the T combination, a small difference of large numbers. In
+four bands of a 4096 x 256 grid, X, Y, Z at 1e-4 is not positive definite at
+0.1 and 0.5 mHz.
+
+Not measured: the cutoff on time-varying noise, unequal arms, and how many
+entries a likelihood's own factorisation adds.
+
 ## 12. Out of scope
 
 - Likelihoods, solves, log-determinants, positive-definiteness checks.
 - Gaps and masked cells.
 - A builder for time-varying noise; the block fills in its own entries.
 - Replacing the home grid.
-- `float32` storage, compressed storage, writing covariances to campaign files.
+- `float32` storage, writing covariances to campaign files.
+- Faster translation by sparse arithmetic.
 - Deriving A, E, T from X, Y, Z for the new kind.
