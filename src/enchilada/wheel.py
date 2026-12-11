@@ -47,7 +47,8 @@ class Wheel:
     published. The public data views (`observed_data`, `working_residual`,
     `residual`, `contribution`) come back on the arrival grid through one exact
     inverse transform; `covariance` is on the home grid. Public data and
-    covariance access returns copies. The ledger property returns a live
+    covariance access returns copies (a `BlockTridiagonalCovariance` itself,
+    read-only). The ledger property returns a live
     handle; indexing and snapshot() copy its contents. Treat orbit resources as
     immutable.
 
@@ -71,7 +72,7 @@ class Wheel:
     approximation behind the covariance translation is the user's to assess;
     Wheel does not restrict grid choices on its account. Once a noise block
     publishes a `BlockTridiagonalCovariance`, the noise sum is one too, and
-    blocks share it read-only instead of receiving copies.
+    blocks on the home grid share it read-only instead of receiving copies.
 
     Registration calls the block's `initial_sample` with the residual of the
     blocks registered so far on the block's grid, the covariance its role
@@ -438,7 +439,8 @@ class Wheel:
             covariance = None
         elif block_grid == self._home_data.grid:
             # Stored covariances were validated when published or summed:
-            # restore an independent read-only copy without revalidating.
+            # restore an independent read-only copy without revalidating (a
+            # BlockTridiagonalCovariance is returned itself).
             covariance = deepcopy(total)
         else:
             try:
@@ -651,6 +653,8 @@ class Wheel:
                     f"because {block_name!r} declares role 'noise'"
                 )
             candidate_covariance = candidate_block_state.covariance
+            # A BlockTridiagonalCovariance is read-only: kept, neither copied nor
+            # revalidated.
             if isinstance(candidate_covariance, Covariance):
                 # Revalidate: callers can edit arrays inside a frozen dataclass.
                 # Unbound call: copy without trusting a subclass's overridden methods.

@@ -388,8 +388,9 @@ The object carries its grid: `noise.grid` is a `Grid` (domain, sample count,
 sample rate and WDM grid), the same value as `observed.grid`.
 `noise.check_compatible(observed)` requires equal channel order and
 `observed.grid == noise.grid`. Wheel validates every covariance a noise block
-publishes on the block's own grid, keeps it there in the ledger and translates
-it onto the home grid for the noise sum; see
+publishes (a `BlockTridiagonalCovariance` once, when it is built) on the block's
+own grid, keeps it there in the ledger and translates it onto the home grid for
+the noise sum; see
 [Time, frequency, and WDM translation](#time-frequency-and-wdm-translation).
 
 Wheel uses descriptive arguments at each entry point:
@@ -716,14 +717,16 @@ noise = BlockTridiagonalCovariance.stationary(spectrum, num_frequency_divisions=
 wheel.add(FixedNoiseBlock("instrument", noise), data_domain="wdm")
 ```
 
-For other noise, `BlockTridiagonalCovariance.from_bands` takes dense matrices one
-band at a time. The noise sum is block-tridiagonal as soon as one term is. A block
-on a WDM grid then receives a `BlockTridiagonalCovariance`, shared and read-only (a
-noise block receives the sum over the others, which may be diagonal). A block on a
-frequency grid receives a `Covariance` holding each bin's exact channel matrix,
-complex even when the channels are independent; one on a time grid receives the
-translation of `to_diagonal()`. `covariance.to_diagonal()` turns either kind into a
-`Covariance`. **A likelihood that uses the off-diagonal terms is yours to write.**
+For other noise, `BlockTridiagonalCovariance.from_bands` takes dense matrices
+one band at a time. The noise sum is block-tridiagonal as soon as one term is. A
+block on the home grid then receives that `BlockTridiagonalCovariance` itself,
+shared and read-only, and one on another WDM grid its translation (a noise block
+receives the sum over the others, which may be diagonal). A block on a frequency
+grid receives a `Covariance` holding each bin's exact channel matrix, complex
+when there is more than one channel; one on a time grid receives the translation
+of `to_diagonal()`. `covariance.to_diagonal()` turns either kind into a
+`Covariance`. **A likelihood that uses the off-diagonal terms is yours to
+write.**
 
 Bands run from 0 (DC) to `Nf` (Nyquist). With band `m`'s coefficients listed
 channel by channel,
@@ -736,18 +739,20 @@ w_m = np.concatenate([residual.channel_data[ch][cells] for ch in noise.channel_n
 `noise.same_band[m]` is the covariance of `w_m` with itself and
 `noise.next_band[m]` that of `w_m` with `w_{m+1}`, as `scipy.sparse.csr_array`s.
 
-Correlations at or below `cutoff` (default 1e-8) are not stored. Too large a cutoff
-makes the matrix lose positive definiteness, which enchilada does not check. The
-cutoff is relative to whole bands, so a frequency bin at a TDI null can come out
-wrong or not positive definite: with X, Y, Z noise, a block on a frequency grid
-can be refused at registration. A cutoff of 1e-12, or A, E, T channels, avoids it.
-At the default,
-stationary TDI 2.0 noise in X, Y, Z on 4096 x 256 cells takes 9 GB, against 39 GB
-dense.
+Correlations at or below `cutoff` (default 1e-8) are not stored. Too large a
+cutoff makes the matrix lose positive definiteness, which enchilada does not
+check. The cutoff is relative to whole bands, so a frequency bin at a TDI null
+can come out wrong or not positive definite: with X, Y, Z noise, a block on a
+frequency grid can be refused, at registration or at a later visit. In our tests
+a cutoff of 1e-12, or A, E, T channels, avoided it. At the default, stationary
+TDI 2.0 noise in X, Y, Z on 4096 x 256 cells takes 9 GB, against 39 GB dense.
 
 Register the noise block on the home grid. Anywhere else its covariance is
 translated at every publication, and a block off the home grid has the noise sum
 translated at every visit: one to two minutes at that size, or seconds to time.
+Even on the home grid, every publication, an unchanged `FixedNoiseBlock`'s
+included, rebuilds the noise sum as a new matrix: a few seconds at that size,
+with the old and the new sum held at once.
 
 ## Conventions and consistency checking
 
@@ -1001,13 +1006,13 @@ oversights:
   [Time, frequency, and WDM translation](#time-frequency-and-wdm-translation)
   are the price, and Wheel does not check how good that reading is for your
   noise. A `BlockTridiagonalCovariance` is translated exactly, except to time.
-- **The home grid's band width limits coloured noise off it.** With diagonal noise, a block on the
-  frequency grid receives the noise sum averaged over home-grid bands of width
-  fs / (2 · num_frequency_divisions), so the row count sets how coarsely a
-  coloured PSD reaches it: a PSD with an f⁻² corner at 1 mHz reaches a
-  frequency-grid block 59 times too large at 1 mHz with 64 rows at 0.4 Hz
-  (1.5 times with 128; see the [forge README](forge/README.md)). Choose the
-  rows for the narrowest spectral feature such a block must see; white noise
+- **The home grid's band width limits coloured noise off it.** With diagonal
+  noise, a block on the frequency grid receives the noise sum averaged over
+  home-grid bands of width fs / (2 · num_frequency_divisions), so the row count
+  sets how coarsely a coloured PSD reaches it: a PSD with an f⁻² corner at 1 mHz
+  reaches a frequency-grid block 59 times too large at 1 mHz with 64 rows at
+  0.4 Hz (1.5 times with 128; see the [forge README](forge/README.md)). Choose
+  the rows for the narrowest spectral feature such a block must see; white noise
   is exact at any row count.
 - **No restart.** The campaign file records every block's parameters per step,
   not the blocks' sampler states or the Wheel RNG, so a campaign cannot resume
@@ -1031,8 +1036,9 @@ noise publication is revalidated on every call, an unchanged `FixedNoiseBlock`
 one included, and re-adds the O(log B) partial sums on its path through the
 noise-sum tree, each through the validating constructor (at most one batched
 Cholesky per tree level); a noise block's input, the sum over the other noise
-blocks, is assembled the same way. A `BlockTridiagonalCovariance` is shared
-read-only instead: neither copied nor revalidated.
+blocks, is assembled the same way. A `BlockTridiagonalCovariance` is handed out
+and stored without copies or revalidation, but the partial sums on its path are
+still rebuilt as new matrices at every publication.
 
 The home grid puts the remaining cost on the blocks off it. A block on the
 home grid (`data_domain="wdm"` without counts) pays no transform and no

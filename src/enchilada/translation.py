@@ -95,9 +95,8 @@ def transform(
         value: Object to translate. A BlockState with a template needs
             reference_data because its grid is intentionally external; its
             covariance is deep-copied unchanged (a BlockTridiagonalCovariance is
-            returned itself). A Covariance carries its own
-            grid and is translated through the diagonal spectral-model rule
-            (see below).
+            kept, not copied). A Covariance carries its own grid and is
+            translated through the diagonal spectral-model rule (see below).
         target_domain: "time", "frequency", or "wdm".
         num_frequency_divisions: WDM frequency divisions (Nf, the row count).
             Specify this or num_time_divisions on first conversion into WDM.
@@ -164,7 +163,8 @@ def transform(
         )
         return replace(source, channel_data=converted, data_domain=target_domain)
     if isinstance(value, BlockState):
-        # deepcopy restores the covariance read-only and unaliased on its own grid.
+        # deepcopy restores a Covariance read-only and unaliased on its own grid,
+        # and keeps a BlockTridiagonalCovariance.
         source_state = deepcopy(value)
         source_state.__post_init__()
         signal = source_state.template

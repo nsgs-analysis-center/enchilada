@@ -400,6 +400,7 @@ def test_each_block_receives_the_noise_on_its_own_grid(observed):
     wheel.add(frequency, data_domain="frequency")
     wheel.add(time, data_domain="time")
     wheel.run(1)
+    assert home.received[-1] is wheel.covariance
     total = noise + transform(floor, "wdm", num_frequency_divisions=NF)
     np.testing.assert_allclose(dense(home.received[-1]), dense(total), rtol=1e-14)
     moved = transform(total, "wdm", num_frequency_divisions=OTHER_NF)
@@ -437,11 +438,14 @@ def test_check_block_compares_a_rebuilt_one(observed):
     block = Drifting("noise", noise_on(observed))
     block.rebuild = noise_on(observed)
     check_block(block, home)
-    for wrong in (noise_on(observed, level=1.1), noise_on(observed).to_diagonal()):
-        block.rebuild = wrong
-        with pytest.raises(ValueError, match="must determine the covariance"):
-            check_block(block, home)
+    block.rebuild = noise_on(observed, level=1.1)
+    with pytest.raises(ValueError, match="must determine the covariance"):
+        check_block(block, home)
+    block.rebuild = noise_on(observed).to_diagonal()
+    with pytest.raises(ValueError, match="the rebuild is a"):
+        check_block(block, home)
 
+    # A Covariance subclass is the diagonal kind, as on main.
     class Diagonal(Covariance):
         pass
 
@@ -452,7 +456,7 @@ def test_check_block_compares_a_rebuilt_one(observed):
     )
     check_block(block, home)
     block.rebuild = noise_on(observed)
-    with pytest.raises(ValueError, match="must determine the covariance"):
+    with pytest.raises(ValueError, match="the rebuild is a"):
         check_block(block, home)
 
 

@@ -533,7 +533,7 @@ class L2Data:
     `residual` take the block instances and call their `state_from_parameters`
     on each block's registered grid, then bring the results onto the home grid
     the way the Wheel does: templates by an exact transform, covariances (for
-    the sum) by `transform`'s diagonal translation. So `states` agrees with
+    the sum) by `transform`. So `states` agrees with
     `wheel.ledger` (templates on the home grid, covariances on their blocks'
     grids) and `covariance` with `wheel.covariance` on the home grid; `residual`
     is formed on the home grid and returned on the observation grid, where it

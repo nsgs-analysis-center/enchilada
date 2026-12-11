@@ -206,7 +206,12 @@ def _check_round_trip(
             )
         if isinstance(noise_again, BlockTridiagonalCovariance) != isinstance(
             noise, BlockTridiagonalCovariance
-        ) or not _covariance_close(
+        ):
+            raise ValueError(
+                f"{prefix}: the rebuild is a {type(noise_again).__name__}, the "
+                f"published covariance a {type(noise).__name__}"
+            )
+        if not _covariance_close(
             noise_again.to_diagonal().blocks, noise.to_diagonal().blocks
         ):
             raise ValueError(f"{prefix}: parameters must determine the covariance")
@@ -237,7 +242,9 @@ def check_block(
     orbit, this one keeps the data's), so a rebuild that reads channel values
     fails. It requires the result, its template moved onto the home grid as the
     Wheel moves a published one, to reproduce the ledger entry's template and
-    covariance to a relative 1e-9. After the run it rebuilds the step-0 entry
+    covariance to a relative 1e-9. For a `BlockTridiagonalCovariance` it
+    compares the kind and each cell's channel matrix (`to_diagonal()`), not the
+    couplings between cells. After the run it rebuilds the step-0 entry
     once more, so a rebuild that depends on the block's own sampling state fails
     too. It raises ``TypeError`` for a result that is not a ``BlockState`` or a
     template of the wrong kind, and otherwise ``ValueError`` naming the block,

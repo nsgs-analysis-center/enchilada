@@ -409,7 +409,7 @@ class Covariance:
         """An independent, revalidated plain ``Covariance``.
 
         The trust boundary: the Wheel calls ``Covariance.copy(x)`` unbound on
-        every covariance it receives, so a subclass cannot skip validation and
+        every ``Covariance`` it receives, so a subclass cannot skip validation and
         an array whose write flag a caller flipped is caught.
         """
         return Covariance(self.blocks, channel_names=self.channel_names, grid=self.grid)
