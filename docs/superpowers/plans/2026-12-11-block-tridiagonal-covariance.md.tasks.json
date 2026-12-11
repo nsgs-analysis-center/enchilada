@@ -10,12 +10,12 @@
     {
       "id": 2,
       "subject": "Task 2: In a campaign",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         1
       ],
       "description": "**Goal:** A noise block may publish either kind, the Wheel hands each block the sum on its own grid, and the README says how.\n\n**Files:**\n- Modify: `src/enchilada/_sum_tree.py`, `src/enchilada/block.py`, `src/enchilada/block_state.py`, `src/enchilada/data.py`, `src/enchilada/fixed_noise.py`, `src/enchilada/l2.py`, `src/enchilada/testing.py`, `src/enchilada/wheel.py`\n- Modify: `tests/test_block_tridiagonal.py`, `tests/test_typing.py`, `README.md`, `CHANGELOG.md`\n\n**Acceptance Criteria:**\n- [ ] Blocks on the home grid, another WDM grid, frequency and time each receive what the spec's table says\n- [ ] A noise block off the home grid is translated onto it, and the ledger keeps the original\n- [ ] `check_block` refuses a rebuild of the other kind or with other variances; `L2Data.covariance` rebuilds the sum\n- [ ] The existing suite passes with only annotations edited\n\n**Verify:** `PYTHONPATH=$PWD/src MYPYPATH=$PWD/src MPLBACKEND=Agg MPLCONFIGDIR=$TMPDIR/mpl /Users/aaron/Documents/lisa/enchilada/.venv/bin/python -m pytest -q -p no:cacheprovider tests/test_block_tridiagonal.py tests/test_typing.py tests/test_docs.py` → all pass\n\nSteps and code: Task 2 of docs/superpowers/plans/2026-12-11-block-tridiagonal-covariance.md; read its header first.\n\n```json:metadata\n{\"files\": [\"tests/test_block_tridiagonal.py\", \"tests/test_typing.py\", \"src/enchilada/_sum_tree.py\", \"src/enchilada/block.py\", \"src/enchilada/block_state.py\", \"src/enchilada/data.py\", \"src/enchilada/fixed_noise.py\", \"src/enchilada/l2.py\", \"src/enchilada/testing.py\", \"src/enchilada/wheel.py\", \"README.md\", \"CHANGELOG.md\"], \"verifyCommand\": \"PYTHONPATH=$PWD/src MYPYPATH=$PWD/src MPLBACKEND=Agg MPLCONFIGDIR=$TMPDIR/mpl /Users/aaron/Documents/lisa/enchilada/.venv/bin/python -m pytest -q -p no:cacheprovider tests/test_block_tridiagonal.py tests/test_typing.py tests/test_docs.py\", \"acceptanceCriteria\": [\"Blocks on the home grid, another WDM grid, frequency and time each receive what the spec's table says\", \"A noise block off the home grid is translated onto it, and the ledger keeps the original\", \"`check_block` refuses a rebuild of the other kind or with other variances; `L2Data.covariance` rebuilds the sum\", \"The existing suite passes with only annotations edited\"], \"modelTier\": \"mechanical\"}\n```"
     }
   ],
-  "lastUpdated": "2026-12-11T18:00:00Z"
+  "lastUpdated": "2026-12-11T23:00:00Z"
 }
