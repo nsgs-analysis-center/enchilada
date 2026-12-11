@@ -745,12 +745,14 @@ cutoff makes the matrix lose positive definiteness, which enchilada does not
 check. The cutoff is relative to whole bands, so a frequency bin at a TDI null
 can come out wrong or not positive definite: with X, Y, Z noise, a block on a
 frequency grid can be refused, at registration or at a later visit. In our tests
-a cutoff of 1e-12, or A, E, T channels, avoided it. At the default, stationary
-TDI 2.0 noise in X, Y, Z on 4096 x 256 cells takes 9 GB, against 39 GB dense.
+a cutoff of 1e-12 (about three times the storage), or A, E, T channels, avoided
+it. At the default, stationary TDI 2.0 noise in X, Y, Z on 4096 x 256 cells takes
+9 GB, against 39 GB dense.
 
 Register the noise block on the home grid. Anywhere else its covariance is
 translated at every publication, and a block off the home grid has the noise sum
-translated at every visit: one to two minutes at that size, or seconds to time.
+translated at every visit: 1.5 to 5 minutes at that size (fewer rows take
+longer), or seconds to time.
 Even on the home grid, every publication, an unchanged `FixedNoiseBlock`'s
 included, rebuilds the noise sum as a new matrix: a few seconds at that size,
 with the old and the new sum held at once.

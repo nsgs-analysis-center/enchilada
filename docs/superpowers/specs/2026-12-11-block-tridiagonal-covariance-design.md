@@ -55,7 +55,9 @@ sits in a coefficient array.
 - **Construction** checks shapes, finiteness, positive variances and symmetry,
   not positive definiteness. It keeps the arrays and makes them read-only;
   `deepcopy` returns the object, so nothing copies gigabytes.
-- **`from_bands`** builds one from dense matrices, one band at a time.
+- **`from_bands`** builds one from dense matrices, one band at a time. Each
+  same-band matrix must be symmetric to 1e-10 of the standard deviations; a
+  translation makes its own exactly symmetric first.
 - **`stationary`** builds the exact one from a spectrum (a `Covariance` on a
   frequency grid).
 - **`to_diagonal()`** gives the `Covariance` of each cell. `Covariance` has it too,
@@ -123,8 +125,8 @@ Stationary TDI 2.0 noise (equal arms), 3 channels, 2^20 samples, default cutoff:
 | 4096 x 256 | 39 GB | 9.3 GB, built in 19 s | 3.6 GB, 7 s |
 | 512 x 2048 | 309 GB | 13.4 GB, 23 s | 5.1 GB, 9 s |
 
-From the first grid, X, Y, Z takes 100 s to another WDM grid, 70 s to
-frequency and 2 s to time.
+From the first grid, X, Y, Z takes 100 s to twice the rows, 270 s to half the
+rows, 85 s to frequency and 2 s to time (measured at fc673de).
 
 The cutoff: the largest relative error in the variance of any combination of the
 channels, 128 x 256 grid.
@@ -136,6 +138,12 @@ channels, 128 x 256 grid.
 | 1e-10 | 2e-5 | 1e-5 |
 
 X, Y, Z at 1e-4 is not positive definite at 0.1 and 0.5 mHz (4096 x 256 grid).
+
+The cutoff is relative to whole bands, so single frequency bins at a TDI null
+suffer: at 1e-8, X, Y, Z without a noise floor gave a bin 48 times off (4096 x
+256) and a bin that is not positive definite (2^14 samples), which refuses a
+frequency-grid block. In the cases tried, 1e-12 or A, E, T avoided it; 1e-12
+took 2.6 to 3 times the storage of 1e-8 (128 x 256 and 512 x 256 grids).
 
 ## Out of scope
 
