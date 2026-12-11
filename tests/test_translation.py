@@ -138,7 +138,7 @@ def test_transform_translates_a_covariance_and_refuses_other_types():
     np.testing.assert_allclose(cells.A, 2.0 / data.fs, rtol=1e-12)
     with pytest.raises(ValueError, match="division counts apply only"):
         transform(covariance, "frequency", num_frequency_divisions=8)
-    with pytest.raises(TypeError, match="expects L1Data, BlockState or Covariance"):
+    with pytest.raises(TypeError, match="expects L1Data, BlockState, Covariance or"):
         transform({"A": np.zeros(4)}, "time")
 
 

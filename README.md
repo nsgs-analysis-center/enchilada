@@ -404,7 +404,7 @@ Wheel uses descriptive arguments at each entry point:
 | Check a block | `check_block(block_under_test, observed_data, num_cycles=2, *, noise_blocks=(), random_seed=0, num_frequency_divisions=None, num_time_divisions=None)` |
 | A known noise model | `FixedNoiseBlock(name, covariance)`, a block with `role = "noise"` |
 | Add two covariances | `noise_a + noise_b` (same grid and channel order) |
-| Translate a covariance | `transform(noise, target_domain, *, num_frequency_divisions=None, num_time_divisions=None)` (the diagonal spectral-model rule below) |
+| Translate a covariance | `transform(noise, target_domain, *, num_frequency_divisions=None, num_time_divisions=None)` (for a `Covariance`, the diagonal spectral-model rule below) |
 | Close the campaign file | `close()`; `with Wheel(...) as wheel:` closes on exit |
 | Open the campaign file | `wheel.l2` live; `L2Data.open(path, *, observed_data=None)` afterwards |
 | Read recorded values | `parameters(name, step=-1)`, `chain(name, key)`, `entries(name, key)` |
@@ -413,7 +413,8 @@ Wheel uses descriptive arguments at each entry point:
 
 Inspect `wheel.home_grid`, `wheel.observed_data`, `wheel.working_residual`,
 `wheel.covariance` (on the home grid), and `wheel.ledger[name]`; each returns
-defensive copies of changing data, and the residual views come back on the
+defensive copies of changing data (a `BlockTridiagonalCovariance` is shared
+read-only), and the residual views come back on the
 observations' own grid through one exact inverse transform. `wheel.home_grid`
 is a `Grid`; its `.wdm_grid` is the home `WDMGrid`. Ledger templates sit on
 the home grid while ledger covariances stay on their publication grid, so read
@@ -659,7 +660,7 @@ the mean power at every sample). From one WDM grid onto another, the target
 rows are band means as in the table and each target column reads the one source
 column at the target column's centre, so a target with fewer columns skips
 source columns and does not carry power confined to a skipped one. A translated
-covariance is `float64` on every grid, frequency included: a complex cross term
+`Covariance` is `float64` on every grid, frequency included: a complex cross term
 entering the translation keeps its real part, the mean power of the pair.
 
 White noise is exact on every path and at any row count. A stationary PSD
@@ -716,11 +717,13 @@ wheel.add(FixedNoiseBlock("instrument", noise), data_domain="wdm")
 ```
 
 For other noise, `BlockTridiagonalCovariance.from_bands` takes dense matrices one
-band at a time. The noise sum is block-tridiagonal as soon as one term is. Blocks
-on a WDM grid then receive a `BlockTridiagonalCovariance`, shared and read-only;
-`covariance.to_diagonal()` turns either kind into a `Covariance`. Blocks on a time
-or frequency grid always receive a `Covariance`. **A likelihood that uses the
-off-diagonal terms is yours to write.**
+band at a time. The noise sum is block-tridiagonal as soon as one term is. A block
+on a WDM grid then receives a `BlockTridiagonalCovariance`, shared and read-only (a
+noise block receives the sum over the others, which may be diagonal). A block on a
+frequency grid receives a `Covariance` holding each bin's exact channel matrix,
+complex even when the channels are independent; one on a time grid receives the
+translation of `to_diagonal()`. `covariance.to_diagonal()` turns either kind into a
+`Covariance`. **A likelihood that uses the off-diagonal terms is yours to write.**
 
 Bands run from 0 (DC) to `Nf` (Nyquist). With band `m`'s coefficients listed
 channel by channel,
@@ -734,8 +737,11 @@ w_m = np.concatenate([residual.channel_data[ch][cells] for ch in noise.channel_n
 `noise.next_band[m]` that of `w_m` with `w_{m+1}`, as `scipy.sparse.csr_array`s.
 
 Correlations at or below `cutoff` (default 1e-8) are not stored. Too large a cutoff
-makes the matrix lose positive definiteness, which enchilada does not check, and
-gives a block on a frequency grid wrong variances at exact TDI nulls. At the default,
+makes the matrix lose positive definiteness, which enchilada does not check. The
+cutoff is relative to whole bands, so a frequency bin at a TDI null can come out
+wrong or not positive definite: with X, Y, Z noise, a block on a frequency grid
+can be refused at registration. A cutoff of 1e-12, or A, E, T channels, avoids it.
+At the default,
 stationary TDI 2.0 noise in X, Y, Z on 4096 x 256 cells takes 9 GB, against 39 GB
 dense.
 
@@ -990,12 +996,12 @@ oversights:
   num_time_divisions` with both counts even: an odd record, or a length not
   divisible by four, cannot carry a campaign; trim or pad before constructing
   one.
-- **Covariance translation is diagonal.** A covariance translated between grids
+- **Covariance translation is diagonal.** A `Covariance` translated between grids
   is read as diagonal on both; the smoothings listed under
   [Time, frequency, and WDM translation](#time-frequency-and-wdm-translation)
   are the price, and Wheel does not check how good that reading is for your
-  noise.
-- **The home grid's band width limits coloured noise off it.** A block on the
+  noise. A `BlockTridiagonalCovariance` is translated exactly, except to time.
+- **The home grid's band width limits coloured noise off it.** With diagonal noise, a block on the
   frequency grid receives the noise sum averaged over home-grid bands of width
   fs / (2 · num_frequency_divisions), so the row count sets how coarsely a
   coloured PSD reaches it: a PSD with an f⁻² corner at 1 mHz reaches a
@@ -1025,7 +1031,8 @@ noise publication is revalidated on every call, an unchanged `FixedNoiseBlock`
 one included, and re-adds the O(log B) partial sums on its path through the
 noise-sum tree, each through the validating constructor (at most one batched
 Cholesky per tree level); a noise block's input, the sum over the other noise
-blocks, is assembled the same way.
+blocks, is assembled the same way. A `BlockTridiagonalCovariance` is shared
+read-only instead: neither copied nor revalidated.
 
 The home grid puts the remaining cost on the blocks off it. A block on the
 home grid (`data_domain="wdm"` without counts) pays no transform and no

@@ -70,15 +70,16 @@ class Wheel:
     published. A block on the home grid pays no transform. The diagonal
     approximation behind the covariance translation is the user's to assess;
     Wheel does not restrict grid choices on its account. Once a noise block
-    publishes a `BlockTridiagonalCovariance`, so is the noise sum; blocks share
-    it read-only.
+    publishes a `BlockTridiagonalCovariance`, the noise sum is one too, and
+    blocks share it read-only instead of receiving copies.
 
     Registration calls the block's `initial_sample` with the residual of the
     blocks registered so far on the block's grid, the covariance its role
     receives, and the campaign RNG, then adopts the returned state like a
     `sample` return. Each cycle calls sample with those inputs and the
     current_block_state from the ledger. Sampling receives the supplied RNG and
-    independent input snapshots. Failed calls/validation/copying leave the
+    independent input snapshots (a `BlockTridiagonalCovariance` is shared
+    read-only). Failed calls/validation/copying leave the
     ledger, both sums and the Wheel RNG unchanged. Blocks own their sampler
     state and diagnostics; Wheel does not roll back changes to those internals.
     Use separate block instances for separate campaigns. Earlier successful
@@ -235,7 +236,8 @@ class Wheel:
     def covariance(self) -> AnyCovariance | None:
         """The sum over every noise block's covariance, on the home grid.
 
-        An independent copy; None until a noise block has published.
+        An independent copy, or the shared read-only `BlockTridiagonalCovariance`;
+        None until a noise block has published.
         """
         total = self._noise_sum.total
         if total is None:

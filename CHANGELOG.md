@@ -122,8 +122,11 @@ All notable changes to enchilada are documented here. The format follows
   ('signal' or 'noise'), initial_sample(conditional_residual, covariance, *,
   rng), sample(conditional_residual, covariance, current_block_state, *, rng)
   and state_from_parameters(parameters, reference_data).`
-- **Breaking for static checkers:** a `Block` takes `covariance: AnyCovariance |
-  None`, so a block annotated `Covariance | None` no longer matches the protocol.
+- **Breaking for static checkers:** a `Block`'s `covariance` argument,
+  `BlockState.covariance`, `wheel.covariance`, `L2Data.covariance` and `transform`
+  of a block-tridiagonal covariance are typed `AnyCovariance`, so code reading
+  `.blocks` or `.pair` from them must narrow first, and a block annotated
+  `Covariance | None` no longer matches the protocol.
 - **Breaking:** h5py is a core dependency (the Wheel writes HDF5), so Mojito
   loading and `NumericOrbit.from_hdf5` need no extra.
 - **Breaking:** the core depends on `numpy>=2.1`, `scipy>=1.14.1` and

@@ -61,7 +61,10 @@ class BlockState:
                         f"dtype {arr.dtype}; a signal must be floating or complex"
                     )
         if not isinstance(self.covariance, AnyCovariance | None):
-            raise TypeError("BlockState.covariance must be a Covariance or None")
+            raise TypeError(
+                "BlockState.covariance must be a Covariance, a "
+                "BlockTridiagonalCovariance or None"
+            )
         if not isinstance(self.parameters, dict):
             raise TypeError("BlockState.parameters must be a dict")
 

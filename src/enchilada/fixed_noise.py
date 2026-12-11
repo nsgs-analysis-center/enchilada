@@ -21,7 +21,8 @@ class FixedNoiseBlock:
     (``data_domain`` at ``add``), like any noise publication; Wheel translates
     it onto the home grid for the sum. ``initial_sample`` and ``sample``
     ignore their inputs and draw nothing. The constructor keeps an
-    independent, revalidated copy.
+    independent, revalidated copy of a `Covariance`, and a
+    `BlockTridiagonalCovariance` itself (it is read-only).
     """
 
     role = "noise"
@@ -32,14 +33,16 @@ class FixedNoiseBlock:
             covariance = Covariance.copy(covariance)
         elif not isinstance(covariance, BlockTridiagonalCovariance):
             raise TypeError(
-                "FixedNoiseBlock covariance must be a Covariance, got "
+                "FixedNoiseBlock covariance must be a Covariance or a "
+                "BlockTridiagonalCovariance, got "
                 f"{type(covariance).__name__}"
             )
         self.name = name
         self._covariance = covariance
 
     def _publish(self) -> BlockState:
-        # deepcopy restores a validated Covariance read-only without revalidating.
+        # deepcopy restores a validated Covariance without revalidating, and
+        # returns a BlockTridiagonalCovariance itself.
         return BlockState(covariance=deepcopy(self._covariance))
 
     def initial_sample(

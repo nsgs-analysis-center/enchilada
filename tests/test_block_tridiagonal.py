@@ -158,14 +158,19 @@ class TestNumerics:
         expected = dense(from_dense(w_target @ truth @ w_target.T, target))
         assert_close(dense(moved), expected)
 
-    def test_to_frequency(self, shape, count):
+    def test_to_frequency_and_time(self, shape, count):
         truth, w = slowly_varying(spectra(count)), forward(shape, count)
         dft = np.fft.rfft(np.eye(N), axis=0) / FS
         blocks = truth.reshape(count, N, count, N)
         bins = np.einsum("kt,atbs,ks->abk", dft, blocks, dft.conj(), optimize=True)
-        result = transform(from_dense(w @ truth @ w.T, shape), "frequency")
+        given = from_dense(w @ truth @ w.T, shape)
+        result = transform(given, "frequency")
         np.testing.assert_allclose(
             result.blocks, bins, rtol=0, atol=1e-12 * abs(bins).max()
+        )
+        np.testing.assert_array_equal(
+            transform(given, "time").blocks,
+            transform(given.to_diagonal(), "time").blocks,
         )
 
 
@@ -388,9 +393,8 @@ def test_each_block_receives_the_noise_on_its_own_grid(observed):
     home = Reader("home")
     other, frequency, time = Reader("other"), Reader("frequency"), Reader("time")
     wheel = Wheel(observed, num_frequency_divisions=NF)
-    wheel.add(FixedNoiseBlock("coloured", noise), data_domain="wdm")
-    assert wheel.covariance is noise
     wheel.add(FixedNoiseBlock("white", floor))
+    wheel.add(FixedNoiseBlock("coloured", noise), data_domain="wdm")
     wheel.add(home, data_domain="wdm")
     wheel.add(other, data_domain="wdm", num_frequency_divisions=OTHER_NF)
     wheel.add(frequency, data_domain="frequency")
@@ -438,16 +442,31 @@ def test_check_block_compares_a_rebuilt_one(observed):
         with pytest.raises(ValueError, match="must determine the covariance"):
             check_block(block, home)
 
+    class Diagonal(Covariance):
+        pass
+
+    diagonal = noise_on(observed).to_diagonal()
+    block = Drifting("noise", diagonal)
+    block.rebuild = Diagonal(
+        diagonal.blocks, channel_names=diagonal.channel_names, grid=diagonal.grid
+    )
+    check_block(block, home)
+    block.rebuild = noise_on(observed)
+    with pytest.raises(ValueError, match="must determine the covariance"):
+        check_block(block, home)
+
 
 def test_a_campaign_file_rebuilds_the_sum(observed, tmp_path):
     path = tmp_path / "campaign.h5"
     blocks = [
         FixedNoiseBlock("home", noise_on(observed)),
         FixedNoiseBlock("other", noise_on(observed, OTHER_NF)),
+        FixedNoiseBlock("white", white_covariance(observed, 0.5)),
     ]
     with Wheel(observed, num_frequency_divisions=NF, output_path=path) as wheel:
         wheel.add(blocks[0], data_domain="wdm")
         wheel.add(blocks[1], data_domain="wdm", num_frequency_divisions=OTHER_NF)
+        wheel.add(blocks[2])
         wheel.run(1)
         expected = dense(wheel.covariance)
     with L2Data.open(path) as recorded:

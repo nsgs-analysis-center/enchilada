@@ -51,8 +51,9 @@ class Block(Protocol):
     joint model is two blocks.
 
     Each call, `initial_sample` included, receives independent snapshots of the
-    conditional residual, covariance, and current state. Use the supplied RNG;
-    Wheel commits its progress with the state. Treat the shared orbit as
+    conditional residual, covariance, and current state; a
+    `BlockTridiagonalCovariance` is shared read-only instead. Use the supplied
+    RNG; Wheel commits its progress with the state. Treat the shared orbit as
     immutable.
     Wheel does not copy or roll back block-local state; blocks manage their own
     failure recovery. Use separate block instances for independent campaigns.

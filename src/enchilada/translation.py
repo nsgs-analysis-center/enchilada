@@ -94,7 +94,8 @@ def transform(
     Args:
         value: Object to translate. A BlockState with a template needs
             reference_data because its grid is intentionally external; its
-            covariance is deep-copied unchanged. A Covariance carries its own
+            covariance is deep-copied unchanged (a BlockTridiagonalCovariance is
+            returned itself). A Covariance carries its own
             grid and is translated through the diagonal spectral-model rule
             (see below).
         target_domain: "time", "frequency", or "wdm".
@@ -223,7 +224,9 @@ def transform(
             channel_names=value.channel_names,
             grid=target_grid,
         )
-    raise TypeError("transform expects L1Data, BlockState or Covariance")
+    raise TypeError(
+        "transform expects L1Data, BlockState, Covariance or BlockTridiagonalCovariance"
+    )
 
 
 def _block_tridiagonal_on_grid(

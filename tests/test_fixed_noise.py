@@ -74,9 +74,9 @@ def test_the_configured_covariance_is_revalidated_through_the_base_class(observe
 
 
 def test_anything_but_a_covariance_is_refused():
-    with pytest.raises(TypeError, match="must be a Covariance, got dict"):
+    with pytest.raises(TypeError, match="BlockTridiagonalCovariance, got dict"):
         FixedNoiseBlock("floor", {"A": np.ones(4)})
-    with pytest.raises(TypeError, match="must be a Covariance, got NoneType"):
+    with pytest.raises(TypeError, match="BlockTridiagonalCovariance, got NoneType"):
         FixedNoiseBlock("floor", None)
 
 
