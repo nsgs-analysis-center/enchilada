@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from _campaign import fresh_output_path
 from enchilada import Wheel, transform
 
 
@@ -25,7 +26,12 @@ def test_toy_time_blocks_preserve_draws_on_translated_observations(toy):
     wheels = []
     for observed in (data, translated_data):
         # One 8 x 512 home grid for both campaigns.
-        wheel = Wheel(observed, num_frequency_divisions=8, random_seed=42)
+        wheel = Wheel(
+            observed,
+            num_frequency_divisions=8,
+            random_seed=42,
+            output_path=fresh_output_path(),
+        )
         for name, frequency in (("slow", 0.004), ("fast", 0.011)):
             wheel.add(toy.SineBlock(name, frequency), data_domain="time")
         noise_block = toy.WhiteNoiseBlock("noise")

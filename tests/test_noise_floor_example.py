@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from _campaign import fresh_output_path
 from conftest import make_observed as small_observed
 from conftest import white_covariance
 from enchilada import BlockState, Covariance, FixedNoiseBlock, Wheel, transform
@@ -109,7 +110,12 @@ def test_a_different_floor_moves_the_excess_posterior(noise_floor):
     # 0.5 must leave an excess of 0.5, so the block has to read the floor it is
     # handed rather than assume the example's own 0.25.
     observed = noise_floor.make_observed(seed=0)
-    wheel = Wheel(observed, num_frequency_divisions=32, random_seed=1)
+    wheel = Wheel(
+        observed,
+        num_frequency_divisions=32,
+        random_seed=1,
+        output_path=fresh_output_path(),
+    )
     wheel.add(FixedNoiseBlock("floor", white_covariance(observed, 0.5)))
     wheel.add(noise_floor.ExcessNoiseBlock("excess"))
     chain: list[float] = []

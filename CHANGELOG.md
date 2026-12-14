@@ -57,11 +57,11 @@ All notable changes to enchilada are documented here. The format follows
   declare `role = "noise"`); the division counts set the scratch Wheel's home
   grid. WDM `observed_data` reaches the Wheel as its time series, and the
   blocks are registered on the data's WDM grid.
-- `Wheel(observed_data, *, num_frequency_divisions=None,
-  num_time_divisions=None, random_seed=None)`: the campaign lives on a WDM
-  *home grid* chosen at construction (`wheel.home_grid`); time or frequency
-  observations are transformed onto it once; WDM observations are refused
-  (pass the time series as read).
+- `Wheel(observed_data, *, output_path, num_frequency_divisions=None,
+  num_time_divisions=None, random_seed=None, write_every=1)`: the campaign
+  lives on a WDM *home grid* chosen at construction (`wheel.home_grid`); time
+  or frequency observations are transformed onto it once; WDM observations are
+  refused (pass the time series as read).
   Templates, the residual and both sums live there; `add(block, *,
   data_domain=None, ...)` serves each block on the grid it asks for by exact
   data transforms (`None` is the observations' own grid, `"wdm"` without counts
@@ -90,34 +90,52 @@ All notable changes to enchilada are documented here. The format follows
   `tests/test_forge.py` runs all of it on a synthetic Mojito-layout file.
 - `Block.state_from_parameters(parameters, reference_data)`: rebuilds a
   block's complete physical state on its grid from one parameter set and the
-  block's configuration, so a campaign file can hold parameters alone.
+  block's configuration, so the campaign output can hold parameters alone.
   `Wheel.add` refuses a block without it with `TypeError`; `check_block`
   rebuilds the block under test after registration and after every cycle and
   requires the result to match the published state to a relative 1e-9.
-- `Wheel(..., output_path=None)`: with a path the Wheel records the campaign
-  to an HDF5 file it creates (an existing path raises `FileExistsError`):
-  the observation's grid and the home grid, then every block's role, grid and
-  parameters at registration and after each complete cycle, flushed before
-  `on_cycle_complete`, under a global step counter. `wheel.l2` is the live
-  view; `Wheel.close()` or a `with Wheel(...)` block closes the file.
-  Recorded parameters must be numeric with a key set, dtype kind and
-  dimension count fixed at registration; shapes may change per step.
-- `L2Data`: the read-only view of a campaign file. `L2Data.open(path, *,
-  observed_data=None)`; metadata (`num_steps`, `block_names`, `role`,
-  `first_step`, `block_grid`, `observation_grid`, `home_grid`); recorded
-  values (`parameters`, `chain`, `entries`); rebuilt states (`states`,
-  `covariance`, `residual(step, blocks)`) as the Wheel keeps them: templates
-  on the home grid as in the ledger, the noise sum on the home grid as
-  `wheel.covariance`, and the residual formed on the home grid and returned on
-  the observation grid as `wheel.working_residual`.
+- `Wheel(..., output_path, write_every=1)`: the Wheel records every block's
+  parameters at registration and after each complete cycle, under a global
+  step counter, in the folder `output_path` names, which it creates (an
+  existing path raises `FileExistsError`). The folder (format version 2) holds
+  `campaign.json`, with the observation's grid and conventions, the home grid
+  and each block's name, role, first step, grid and parameter layout, and
+  `blocks/<i>.arrows`, one zstd-compressed Arrow IPC stream per block with a
+  `step` column and a column per parameter. Rows are written every
+  `write_every` complete cycles, after each `add`, at the end of each `run` and
+  at `close()`; a crash loses only the rows not yet written, and after a
+  failed write `add` and `run` raise `RuntimeError` while the folder keeps
+  what was written. `wheel.l2` is the live view; `Wheel.close()` or a
+  `with Wheel(...)` block writes what waits and closes the streams. Recorded
+  parameters have string keys other than `"step"` and numeric values whose key
+  set, dtype kind and shape are fixed at registration; a block whose source
+  count varies pads its arrays (NaN for floats, a mask parameter for integers
+  and bools).
+- `L2Data`, in `enchilada.data`: the read-only view of a campaign folder.
+  `L2Data(path, *, observed_data=None)` or `L2Data.open(...)`; metadata
+  (`num_steps`, `block_names`, `role`, `first_step`, `block_grid`,
+  `observation_grid`, `home_grid`); recorded values (`parameters`, `chain`,
+  and `table(name)`, a pandas DataFrame indexed by step); rebuilt states
+  (`states`, `covariance`, `residual(step, blocks)`) as the Wheel keeps them:
+  templates on the home grid as in the ledger, the noise sum on the home grid
+  as `wheel.covariance`, and the residual formed on the home grid and returned
+  on the observation grid as `wheel.working_residual`. It rereads a stream
+  only when it changes and shows only the steps every block has written, so
+  it can follow a campaign another process is still writing.
+- pyarrow (`>=18`) and pandas (`>=2.2.3`) as core dependencies: the Wheel
+  writes its campaign output with pyarrow, and `L2Data.table` returns a pandas
+  DataFrame.
 - `BlockTridiagonalCovariance`: sparse noise covariance on a WDM grid between
   cells of the same or neighbouring frequency bands, for every pair of channels.
   A noise block may publish one; it adds to a `Covariance`, and `transform` takes
   it to other grids. `to_diagonal()` turns either kind into a `Covariance`.
-- The examples (`toy_fit.py` via `run_toy_fit(output_path=...)`,
-  `noise_floor.py`, the Block authoring tutorial, `forge/wheel.ipynb`) record
-  their campaigns and read chains back from the file;
-  `benchmarks/benchmark_wheel.py --record` measures recording overhead.
+- Every example, notebook and the benchmark gives its Wheel an `output_path`
+  (a fresh temporary folder unless the caller passes one, as
+  `run_toy_fit(output_path=...)` and `mojito_wdm_wheel.main(...,
+  output_path=...)` allow); `toy_fit.py`, `noise_floor.py`, the Block
+  authoring tutorial and `forge/wheel.ipynb` read their chains back from it.
+  `benchmarks/benchmark_wheel.py` times cycles with recording included, takes
+  `--write-every` and reports `"write_every"`.
 
 ### Changed
 
@@ -132,8 +150,21 @@ All notable changes to enchilada are documented here. The format follows
   of a block-tridiagonal covariance are typed `AnyCovariance`, so code reading
   `.blocks` or `.pair` from them must narrow first, and a block annotated
   `Covariance | None` no longer matches the protocol.
-- **Breaking:** h5py is a core dependency (the Wheel writes HDF5), so Mojito
-  loading and `NumericOrbit.from_hdf5` need no extra.
+- **Breaking:** h5py is a core dependency (orbit and Mojito files are HDF5),
+  so Mojito loading and `NumericOrbit.from_hdf5` need no extra.
+- **Breaking:** `Wheel` requires `output_path`, a new folder it records the
+  campaign in, so `wheel.l2` is always an `L2Data`. `check_block` records its
+  scratch campaign into a temporary folder, so a block's parameters must be
+  recordable to pass it.
+- **Breaking:** the campaign output is a folder of Arrow streams (format
+  version 2) instead of the HDF5 file (format version 1) of earlier 0.4.0
+  development builds; `L2Data` does not read those files. Parameter shapes are
+  fixed at registration, so `L2Data.entries` is removed: pad a varying array
+  and read it with `chain` or `table`.
+- **Breaking:** the module `enchilada.l2` is removed; `L2Data` lives in
+  `enchilada.data` and `from enchilada import L2Data` still works. `L2Data`
+  keeps no file open, so it has no `close` and is not a context manager:
+  `l2 = L2Data.open(path)` replaces `with L2Data.open(path) as l2:`.
 - **Breaking:** the core depends on `numpy>=2.1`, `scipy>=1.14.1` and
   `domania>=3.0,<4`; every WDM conversion goes through domania. The WDM
   coefficient layout is domania's folded `(num_frequency_divisions,

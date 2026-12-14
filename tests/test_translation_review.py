@@ -5,6 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from _campaign import fresh_output_path
 from conftest import starting_at, white_covariance
 from enchilada import BlockState, Covariance, FixedNoiseBlock, WDMGrid, Wheel
 from enchilada.translation import transform
@@ -54,7 +55,7 @@ def test_omitted_domain_and_explicit_same_domain_both_receive_the_covariance(obs
             received.append(("sample", self.name, conditional_residual.data_domain))
             return current_block_state
 
-    wheel = Wheel(observed, num_frequency_divisions=8)
+    wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
     wheel.add(FixedNoiseBlock("noise", white_covariance(observed, 2.0)))
     wheel.add(RecordInputs("default"))
     wheel.add(RecordInputs("explicit"), data_domain="time")
@@ -95,7 +96,7 @@ def test_home_grid_block_receives_the_covariance_without_transform(
             return current_block_state
 
     home = transform(observed, "wdm", num_frequency_divisions=8)
-    wheel = Wheel(observed, num_frequency_divisions=8)
+    wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
     noise = FixedNoiseBlock("noise", white_covariance(home, 2.0))
     wheel.add(noise, data_domain="wdm")
     wheel.add(starting_at(RecordCovariance(), BlockState()), data_domain="wdm")
@@ -129,8 +130,18 @@ def test_rejected_translated_output_rolls_back_mutated_inputs_and_rng(observed):
                 parameters={"amplitude": amplitude, "coordinates": np.array([3.0])}
             )
 
-    actual = Wheel(arrival, num_frequency_divisions=8, random_seed=7)
-    control = Wheel(arrival, num_frequency_divisions=8, random_seed=7)
+    actual = Wheel(
+        arrival,
+        num_frequency_divisions=8,
+        random_seed=7,
+        output_path=fresh_output_path(),
+    )
+    control = Wheel(
+        arrival,
+        num_frequency_divisions=8,
+        random_seed=7,
+        output_path=fresh_output_path(),
+    )
     for wheel in (actual, control):
         wheel.add(
             starting_at(

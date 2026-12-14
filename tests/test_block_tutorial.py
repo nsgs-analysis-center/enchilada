@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from _campaign import fresh_output_path
+
 TUTORIAL = Path(__file__).resolve().parents[1] / "examples" / "create_block.ipynb"
 
 
@@ -166,14 +168,18 @@ def test_tutorial_noise_block_refuses_another_noise_block(tutorial_definitions):
     WhiteNoiseVarianceBlock = tutorial_definitions.WhiteNoiseVarianceBlock
 
     # Registered second, its start already receives the floor's covariance.
-    second = Wheel(data, num_frequency_divisions=8, random_seed=0)
+    second = Wheel(
+        data, num_frequency_divisions=8, random_seed=0, output_path=fresh_output_path()
+    )
     second.add(FixedNoiseBlock("floor", floor))
     with pytest.raises(ValueError, match="only noise block"):
         second.add(WhiteNoiseVarianceBlock())
 
     # Registered first, it starts alone; the floor registered after it reaches
     # it at its first sample (translated onto its time grid, exact for white noise).
-    first = Wheel(data, num_frequency_divisions=8, random_seed=0)
+    first = Wheel(
+        data, num_frequency_divisions=8, random_seed=0, output_path=fresh_output_path()
+    )
     first.add(WhiteNoiseVarianceBlock())
     first.add(FixedNoiseBlock("floor", floor))
     with pytest.raises(ValueError, match="only noise block"):

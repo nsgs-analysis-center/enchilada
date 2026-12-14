@@ -11,6 +11,7 @@ import h5py
 import numpy as np
 import pytest
 
+from _campaign import fresh_output_path
 from conftest import white_covariance
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
@@ -55,17 +56,17 @@ def test_toy_fit_records_its_campaign(tmp_path):
     toy = load_example("toy_fit")
     burn_in = 5
     results = toy.run_toy_fit(
-        n_cycles=20, burn_in=burn_in, seed=0, output_path=tmp_path / "toy.h5"
+        n_cycles=20, burn_in=burn_in, seed=0, output_path=tmp_path / "toy"
     )
     assert set(results) == {"slow", "fast", "noise"}
-    with L2Data.open(tmp_path / "toy.h5") as l2:
-        assert l2.block_names == ("slow", "fast", "noise")
-        assert l2.num_steps == 20
-        chain = l2.chain("slow", "amplitude")
-        assert chain.shape == (21,)
-        assert results["slow"][0] == pytest.approx(float(chain[burn_in + 1 :].mean()))
-        sigma = l2.chain("noise", "sigma")
-        assert results["noise"][0] == pytest.approx(float(sigma[burn_in + 1 :].mean()))
+    l2 = L2Data.open(tmp_path / "toy")
+    assert l2.block_names == ("slow", "fast", "noise")
+    assert l2.num_steps == 20
+    chain = l2.chain("slow", "amplitude")
+    assert chain.shape == (21,)
+    assert results["slow"][0] == pytest.approx(float(chain[burn_in + 1 :].mean()))
+    sigma = l2.chain("noise", "sigma")
+    assert results["noise"][0] == pytest.approx(float(sigma[burn_in + 1 :].mean()))
 
 
 def test_toy_blocks_pass_check_block():
@@ -110,7 +111,12 @@ def test_toy_prior_is_random_and_separate_campaigns_are_reproducible():
     toy = load_example("toy_fit")
     observed = toy.make_observed()
     campaigns = [
-        Wheel(observed, num_frequency_divisions=64, random_seed=seed)
+        Wheel(
+            observed,
+            num_frequency_divisions=64,
+            random_seed=seed,
+            output_path=fresh_output_path(),
+        )
         for seed in (42, 42, 43)
     ]
     for wheel in campaigns:
@@ -136,7 +142,12 @@ def test_white_noise_block_refuses_to_sit_beside_another_noise_block():
 
     toy = load_example("toy_fit")
     observed = toy.make_observed()
-    wheel = Wheel(observed, num_frequency_divisions=64, random_seed=0)
+    wheel = Wheel(
+        observed,
+        num_frequency_divisions=64,
+        random_seed=0,
+        output_path=fresh_output_path(),
+    )
     floor = Covariance.like(observed, {"A": np.full(observed.num_time_samples, 0.2)})
     wheel.add(FixedNoiseBlock("floor", floor), data_domain="time")
     with pytest.raises(ValueError, match="only noise block"):

@@ -6,6 +6,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from _campaign import fresh_output_path
 from conftest import make_observed, white_covariance
 from enchilada import BlockState, FixedNoiseBlock, L1Data, Wheel, transform
 
@@ -42,7 +43,9 @@ class TestConstructorSettings:
             channel_data={"A": data.channel_data["A"], "E": data.channel_data["E"]},
         )
         covariance = white_covariance(data, {"A": 1.0, "E": 4.0})
-        wheel = Wheel(reordered, num_frequency_divisions=2)
+        wheel = Wheel(
+            reordered, num_frequency_divisions=2, output_path=fresh_output_path()
+        )
         wheel.add(FixedNoiseBlock("noise", covariance))
         assert wheel.observed_data.channel_names == ("E", "A")
         assert reordered.to_frequency().to_time().channel_names == ("E", "A")

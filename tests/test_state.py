@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 import pytest
 
+from _campaign import fresh_output_path
 from conftest import starting_at, white_covariance
 from enchilada import FixedNoiseBlock, Wheel, transform
 
@@ -33,7 +34,12 @@ class Counter:
 
 
 def test_ledger_carries_estimates_and_block_keeps_continuation(observed):
-    wheel = Wheel(observed, num_frequency_divisions=8, random_seed=4)
+    wheel = Wheel(
+        observed,
+        num_frequency_divisions=8,
+        random_seed=4,
+        output_path=fresh_output_path(),
+    )
     block = Counter()
     wheel.add(block)
     assert block.state.n == 0
@@ -45,7 +51,7 @@ def test_ledger_carries_estimates_and_block_keeps_continuation(observed):
 
 def test_pristine_working_and_input_are_independent(observed):
     original = observed.channel_data["A"].copy()
-    wheel = Wheel(observed, num_frequency_divisions=8)
+    wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
     observed.channel_data["A"][:] = 100
     wheel.observed_data.channel_data["A"][:] = 200
     wheel.working_residual.channel_data["A"][:] = 300
@@ -59,7 +65,7 @@ def test_block_state_parameters_are_copied_on_adoption_and_read(observed):
     initial = observed.zero_block_state(
         parameters={"a": 0.0, "amplitudes": [np.ones(2)]}
     )
-    wheel = Wheel(observed, num_frequency_divisions=8)
+    wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
     wheel.add(starting_at(Counter(), initial))
     initial.parameters["amplitudes"][0][:] = 10
     wheel.ledger["counter"].parameters["amplitudes"][0][:] = 20
@@ -88,8 +94,18 @@ def test_failed_sample_rolls_back_published_state_data_and_rng(observed):
             return result
 
     actual, expected = (
-        Wheel(observed, num_frequency_divisions=8, random_seed=5),
-        Wheel(observed, num_frequency_divisions=8, random_seed=5),
+        Wheel(
+            observed,
+            num_frequency_divisions=8,
+            random_seed=5,
+            output_path=fresh_output_path(),
+        ),
+        Wheel(
+            observed,
+            num_frequency_divisions=8,
+            random_seed=5,
+            output_path=fresh_output_path(),
+        ),
     )
     block = FailsOnce()
     actual.add(block)
@@ -113,8 +129,18 @@ def test_failed_sample_rolls_back_published_state_data_and_rng(observed):
 def test_separate_blocks_keep_independent_campaign_continuation(observed):
     first, second = Counter(), Counter()
     one, two = (
-        Wheel(observed, num_frequency_divisions=8, random_seed=7),
-        Wheel(observed, num_frequency_divisions=8, random_seed=7),
+        Wheel(
+            observed,
+            num_frequency_divisions=8,
+            random_seed=7,
+            output_path=fresh_output_path(),
+        ),
+        Wheel(
+            observed,
+            num_frequency_divisions=8,
+            random_seed=7,
+            output_path=fresh_output_path(),
+        ),
     )
     one.add(first)
     two.add(second)
@@ -138,8 +164,18 @@ def test_retained_rng_reference_cannot_advance_campaign(observed):
             )
 
     actual, expected = (
-        Wheel(observed, num_frequency_divisions=8, random_seed=11),
-        Wheel(observed, num_frequency_divisions=8, random_seed=11),
+        Wheel(
+            observed,
+            num_frequency_divisions=8,
+            random_seed=11,
+            output_path=fresh_output_path(),
+        ),
+        Wheel(
+            observed,
+            num_frequency_divisions=8,
+            random_seed=11,
+            output_path=fresh_output_path(),
+        ),
     )
     actual.add(RetainsRng())
     expected.add(Counter())
@@ -175,8 +211,18 @@ def test_failed_adoption_preserves_rng_and_published_state(observed, failure):
             return result
 
     actual, expected = (
-        Wheel(observed, num_frequency_divisions=8, random_seed=12),
-        Wheel(observed, num_frequency_divisions=8, random_seed=12),
+        Wheel(
+            observed,
+            num_frequency_divisions=8,
+            random_seed=12,
+            output_path=fresh_output_path(),
+        ),
+        Wheel(
+            observed,
+            num_frequency_divisions=8,
+            random_seed=12,
+            output_path=fresh_output_path(),
+        ),
     )
     block = Invalid()
     actual.add(block)
@@ -201,7 +247,7 @@ def test_failed_adoption_preserves_rng_and_published_state(observed, failure):
 @pytest.mark.parametrize("data_domain", [None, "wdm"])
 def test_covariance_input_and_output_snapshots_are_isolated(observed, data_domain):
     covariance = white_covariance(observed, 1)
-    wheel = Wheel(observed, num_frequency_divisions=8)
+    wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
     wheel.add(FixedNoiseBlock("noise", covariance))
     covariance.blocks.setflags(write=True)
     covariance.A[:] *= 2
@@ -234,7 +280,7 @@ def test_residual_overflow_is_rejected_before_registration(observed):
     largest = np.finfo(np.float64).max
     template = {ch: -largest * np.sign(x) for ch, x in home.channel_data.items()}
 
-    wheel = Wheel(data, num_frequency_divisions=8)
+    wheel = Wheel(data, num_frequency_divisions=8, output_path=fresh_output_path())
     with pytest.raises(ValueError, match="non-finite"):
         wheel.add(starting_at(Counter(), home.block_state(template)), data_domain="wdm")
     assert len(wheel.ledger) == 0

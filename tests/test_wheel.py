@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 import pytest
 
+from _campaign import fresh_output_path
 from conftest import const_block_state, make_observed, starting_at, white_covariance
 from enchilada import BlockState, Covariance, FixedNoiseBlock, L2Data, Wheel, transform
 from enchilada.testing import EchoBlock
@@ -91,7 +92,11 @@ class LevelNoiseBlock:
 class TestLedger:
     def test_full_residual_subtracts_every_signal_template(self, rng):
         obs = make_observed(rng)
-        wheel = Wheel(observed_data=obs, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed_data=obs,
+            num_frequency_divisions=8,
+            output_path=fresh_output_path(),
+        )
         wheel.add(block_to_register=ConstBlock("a", 1.0))
         wheel.add(ConstBlock("b", 10.0))
         wheel.add(ConstBlock("c", 100.0))
@@ -104,7 +109,7 @@ class TestLedger:
 
     def test_exclude_leaves_that_block_in(self, rng):
         obs = make_observed(rng)
-        wheel = Wheel(obs, num_frequency_divisions=8)
+        wheel = Wheel(obs, num_frequency_divisions=8, output_path=fresh_output_path())
         wheel.add(ConstBlock("a", 1.0))
         wheel.add(ConstBlock("b", 10.0))
         wheel.add(ConstBlock("c", 100.0))
@@ -118,7 +123,7 @@ class TestLedger:
 
     def test_contribution_is_the_returned_signal_template(self, rng):
         obs = make_observed(rng)
-        wheel = Wheel(obs, num_frequency_divisions=8)
+        wheel = Wheel(obs, num_frequency_divisions=8, output_path=fresh_output_path())
         wheel.add(ConstBlock("a", 7.0))
         wheel.run(2)
         for ch in obs.channel_names:
@@ -159,7 +164,7 @@ class TestLedger:
                     conditional_residual.channel_data
                 )  # ...and claim them
 
-        wheel = Wheel(obs, num_frequency_divisions=8)
+        wheel = Wheel(obs, num_frequency_divisions=8, output_path=fresh_output_path())
         wheel.add(InPlace())
         wheel.run(2)
         for ch in obs.channel_names:
@@ -169,7 +174,9 @@ class TestLedger:
             )
 
     def test_unknown_exclude_or_contribution_rejected(self, observed):
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(ConstBlock("a", 1.0))
         with pytest.raises(ValueError, match="unknown block"):
             wheel.residual(exclude_block_name="ghost")
@@ -200,7 +207,7 @@ class TestLedger:
                     rng=rng,
                 )
 
-        wheel = Wheel(obs, num_frequency_divisions=8)
+        wheel = Wheel(obs, num_frequency_divisions=8, output_path=fresh_output_path())
         wheel.add(Mutator("mut", 0.0))
         wheel.run(2)
         for ch, arr in snapshot.items():
@@ -213,7 +220,9 @@ class TestLedger:
     ):
         block = ConstBlock("a", 1.0)
         state = block.state
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(block)
         assert block.state.updates == 0
         wheel.run(4)
@@ -227,7 +236,9 @@ class TestLedger:
         assert block.value == 1.0
 
     def test_zero_blocks_is_a_noop(self, observed):
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.run(5)
         for ch in observed.channel_names:
             np.testing.assert_allclose(
@@ -235,14 +246,18 @@ class TestLedger:
             )
 
     def test_run_rejects_bad_turn_counts(self, observed):
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         with pytest.raises(ValueError, match="num_cycles"):
             wheel.run(-1)
         with pytest.raises(ValueError, match="num_cycles"):
             wheel.run(True)  # bool is not a cycle count
 
     def test_run_accepts_numpy_integers(self, observed):
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(ConstBlock("a", 1.0))
         wheel.run(np.int64(2))
 
@@ -274,7 +289,7 @@ class TestNoAddBack:
                     rng=rng,
                 )
 
-        wheel = Wheel(obs, num_frequency_divisions=8)
+        wheel = Wheel(obs, num_frequency_divisions=8, output_path=fresh_output_path())
         wheel.add(Recorder("a", 2.0))
         wheel.add(Recorder("b", 5.0))
         wheel.run(1)
@@ -309,7 +324,9 @@ class TestNoAddBack:
                     ).template,
                 )
 
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(Growing("a", 2.0))
         wheel.add(Growing("b", 5.0))
         wheel.run(2)
@@ -345,7 +362,9 @@ class TestAtomicRegistration:
                     rng=rng,
                 )
 
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         block = Recorder("rec", 2.0)
         wheel.add(block)
         assert calls == ["initial_sample"]
@@ -355,17 +374,23 @@ class TestAtomicRegistration:
         assert calls == ["initial_sample", "sample", "sample"]
 
     def test_duplicate_name_rejected(self, observed):
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(EchoBlock(name="x"))
         with pytest.raises(ValueError, match="already registered"):
             wheel.add(EchoBlock(name="x"))
 
     def test_empty_name_rejected(self, observed):
         with pytest.raises(ValueError, match="non-empty"):
-            Wheel(observed, num_frequency_divisions=8).add(EchoBlock(name=""))
+            Wheel(
+                observed, num_frequency_divisions=8, output_path=fresh_output_path()
+            ).add(EchoBlock(name=""))
 
     def test_invalid_start_leaves_wheel_untouched(self, observed):
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(ConstBlock("ok", 1.0))
         with pytest.raises(
             TypeError, match="bad.initial_sample must return a BlockState"
@@ -391,7 +416,9 @@ class TestReturnedBlockStateValidation:
             ):
                 return conditional_residual if return_input_data else {"A": np.zeros(1)}
 
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(Bad("bad", 0.0))
         with pytest.raises(TypeError, match="bad.sample must return a BlockState"):
             wheel.run(1)
@@ -412,7 +439,9 @@ class TestReturnedBlockStateValidation:
                     }
                 )
 
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(Drifter("drift", 0.0))
         with pytest.raises(ValueError, match="length 2, expected"):
             wheel.run(1)
@@ -431,7 +460,9 @@ class TestReturnedBlockStateValidation:
                     template={"A": np.zeros(conditional_residual.num_time_samples)}
                 )
 
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(Partial("partial", 0.0))
         with pytest.raises(ValueError, match="must match the run's channels"):
             wheel.run(1)
@@ -439,7 +470,9 @@ class TestReturnedBlockStateValidation:
 
 class TestExplicitNoise:
     def test_covariance_refreshes_each_cycle(self, observed):
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(LevelNoiseBlock("noise"))
         # The sum is on the WDM home grid: a time variance of 1 is 1 / fs per cell.
         np.testing.assert_allclose(wheel.covariance.A, 1.0 / observed.fs, **CLOSE)
@@ -448,7 +481,9 @@ class TestExplicitNoise:
         np.testing.assert_array_equal(wheel.ledger["noise"].covariance.A, 3.0)
 
     def test_noise_block_contributes_zero_without_signal(self, observed):
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(LevelNoiseBlock("noise"))
         wheel.run(1)
         assert wheel.ledger["noise"].template is None
@@ -468,7 +503,9 @@ class TestExplicitNoise:
                 seen["covariance"] = covariance
                 return super().initial_sample(conditional_residual, covariance, rng=rng)
 
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(LevelNoiseBlock("noise"))
         wheel.add(Reader("rec", 1.0))
         assert isinstance(seen["covariance"], Covariance)
@@ -494,7 +531,9 @@ class TestExplicitNoise:
                     rng=rng,
                 )
 
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(LevelNoiseBlock("noise"))  # samples first each cycle
         wheel.add(Recorder("rec", 0.0))
         wheel.run(3)
@@ -520,7 +559,9 @@ class TestExplicitNoise:
                     rng=rng,
                 )
 
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(Inspector("noise"))
         wheel.run(2)
         assert len(seen) == 2
@@ -531,7 +572,9 @@ class TestExplicitNoise:
     def test_fixed_noise_block_supplies_a_known_covariance(self, observed):
         spectrum = observed.to_frequency()
         covariance = white_covariance(spectrum, 7.0)
-        wheel = Wheel(spectrum, num_frequency_divisions=8)
+        wheel = Wheel(
+            spectrum, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         assert wheel.covariance is None
         wheel.add(FixedNoiseBlock("noise", covariance))
         # The publication is kept natively; the sum is its home-grid translation.
@@ -561,7 +604,11 @@ class TestExplicitNoise:
                 )
 
         covariance = white_covariance(observed, 7.0)
-        wheel = Wheel(observed_data=observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed_data=observed,
+            num_frequency_divisions=8,
+            output_path=fresh_output_path(),
+        )
         wheel.add(FixedNoiseBlock("noise", covariance))
         wheel.add(Reader("rec", 1.0))
         wheel.run(2)
@@ -574,7 +621,9 @@ class TestExplicitNoise:
 class TestOnCycle:
     def test_callback_called_per_turn_with_wheel(self, observed):
         calls = []
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(ConstBlock("a", 1.0))
         wheel.run(
             num_cycles=3, on_cycle_complete=lambda i, w: calls.append((i, w is wheel))
@@ -602,7 +651,9 @@ class TestBoundaryGuards:
             ):
                 return current_block_state
 
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         with pytest.raises(TypeError) as excinfo:
             wheel.add(NoRebuild())
         assert str(excinfo.value) == (
@@ -620,7 +671,7 @@ class TestBoundaryGuards:
         exactly the home-grid translation of what the noise blocks published."""
         obs = make_observed(rng).to_frequency()
         covariance = white_covariance(obs, 3.0)
-        wheel = Wheel(obs, num_frequency_divisions=8)
+        wheel = Wheel(obs, num_frequency_divisions=8, output_path=fresh_output_path())
         wheel.add(FixedNoiseBlock("noise", covariance))
         expected = wheel.covariance.A.copy()
         wheel.add(ConstBlock("signal", 1.0))
@@ -644,7 +695,9 @@ class TestBoundaryGuards:
                     }
                 )
 
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(Blowup("boom", 0.0))
         with pytest.raises(ValueError, match="non-finite sample"):
             wheel.run(1)
@@ -654,7 +707,9 @@ class TestBoundaryGuards:
             name = "nosample"
 
         with pytest.raises(TypeError) as excinfo:
-            Wheel(observed, num_frequency_divisions=8).add(NoSample())
+            Wheel(
+                observed, num_frequency_divisions=8, output_path=fresh_output_path()
+            ).add(NoSample())
         assert str(excinfo.value) == (
             f"block 'nosample' does not implement sample; {_PROTOCOL}"
         )
@@ -680,7 +735,9 @@ class TestBoundaryGuards:
             ):
                 return current_block_state
 
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(Minimal())
         wheel.run(1)
         assert list(wheel.ledger) == ["minimal"]
@@ -701,7 +758,9 @@ class TestBoundaryGuards:
             ):
                 return conditional_residual.zero_block_state(parameters={"value": 0.0})
 
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(Death("rj", 1.0))
         with _w.catch_warnings():
             _w.simplefilter("error")
@@ -712,7 +771,9 @@ class TestBoundaryGuards:
         # EchoBlock contributes a zero template on every sampling call
         import warnings as _w
 
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(EchoBlock("echo"))
         with _w.catch_warnings():
             _w.simplefilter("error")  # any warning becomes a failure
@@ -749,10 +810,11 @@ class TestBoundaryGuards:
                     {
                         ch: np.ones(64, np.float64)
                         for ch in conditional_residual.channel_data
-                    }
+                    },
+                    parameters={"value": 0.0},
                 )
 
-        wheel = Wheel(obs, num_frequency_divisions=8)
+        wheel = Wheel(obs, num_frequency_divisions=8, output_path=fresh_output_path())
         wheel.add(Wider("w", 0.0))
         wheel.run(1)
         assert wheel.residual().channel_data["A"].dtype == np.float64
@@ -763,7 +825,7 @@ def test_cancelling_signals_do_not_erase_the_observation(rng):
     observed = make_observed(
         rng, channel_data={name: np.ones(64) for name in ("A", "E", "T")}
     )
-    wheel = Wheel(observed, num_frequency_divisions=8)
+    wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
     wheel.add(ConstBlock("positive", 1e16))
     wheel.add(ConstBlock("negative", -1e16))
     np.testing.assert_allclose(wheel.residual().channel_data["A"], 1.0, **CLOSE)
@@ -806,10 +868,13 @@ def test_cached_signal_sums_follow_updates_withdrawals_and_failures(rng):
             count = self.state.updates
             if count == 2 and self.name == "4":
                 # Signal leaves are finite individually, but their sum overflows.
-                return const_block_state(conditional_residual, np.finfo(float).max)
-            if count == 2:
-                return BlockState()
-            return level_on(conditional_residual, self.value + count)
+                state = const_block_state(conditional_residual, np.finfo(float).max)
+            elif count == 2:
+                state = BlockState()
+            else:
+                state = level_on(conditional_residual, self.value + count)
+            # The recorded parameter keys are fixed at registration.
+            return replace(state, parameters={"value": self.value})
 
     class Enormous:
         """A home-grid leaf at the largest float: finite alone, infinite in a sum."""
@@ -827,7 +892,7 @@ def test_cached_signal_sums_follow_updates_withdrawals_and_failures(rng):
         def sample(self, conditional_residual, covariance, current_block_state, *, rng):
             return current_block_state
 
-    wheel = Wheel(observed, num_frequency_divisions=8)
+    wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
     # Every block works on the home grid itself (data_domain="wdm" without
     # counts). Every conditional residual that contains the enormous leaf
     # (about -max) is then never inverse-transformed; on the default grid the
@@ -875,7 +940,7 @@ def test_signal_aggregation_preserves_small_float32_contributions(rng):
                 }
             )
 
-    wheel = Wheel(observed, num_frequency_divisions=8)
+    wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
     for index, value in enumerate((1e8, 1.0, -1e8)):
         wheel.add(NarrowSignal(str(index), value), data_domain="wdm")
     # The leaves stay float32 on the home grid, so the tree's float64 promotion
@@ -895,7 +960,7 @@ class TestDocumentedContracts:
         """A new block starts from the observations minus the blocks registered
         before it."""
         obs = make_observed(rng)
-        wheel = Wheel(obs, num_frequency_divisions=8)
+        wheel = Wheel(obs, num_frequency_divisions=8, output_path=fresh_output_path())
         wheel.add(ConstBlock("a", 1.0))
         seen = {}
 
@@ -916,7 +981,9 @@ class TestDocumentedContracts:
         """residual()'s docstring: 'callers may mutate freely'."""
         obs = make_observed(rng)
         snapshot = obs.channel_data["A"].copy()
-        wheel = Wheel(obs, num_frequency_divisions=8)  # no blocks: the aliasing case
+        wheel = Wheel(
+            obs, num_frequency_divisions=8, output_path=fresh_output_path()
+        )  # no blocks: the aliasing case
         wheel.residual().channel_data["A"][0] = -999.0
         np.testing.assert_array_equal(obs.channel_data["A"], snapshot)
         wheel.add(ConstBlock("a", 1.0))
@@ -924,7 +991,9 @@ class TestDocumentedContracts:
         np.testing.assert_array_equal(obs.channel_data["A"], snapshot)
 
     def test_contribution_returns_a_copy_of_the_ledger_entry(self, observed):
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(ConstBlock("a", 2.0))
         got = wheel.contribution("a")
         got["A"][:] = 100.0
@@ -951,7 +1020,7 @@ class TestDocumentedContracts:
                 tdi[channel][3] = bad
                 return conditional_residual.block_state(tdi)
 
-        wheel = Wheel(obs, num_frequency_divisions=8)
+        wheel = Wheel(obs, num_frequency_divisions=8, output_path=fresh_output_path())
         wheel.add(Blowup("b", 0.0))
         with pytest.raises(ValueError, match="non-finite sample"):
             wheel.run(1)
@@ -988,7 +1057,7 @@ class TestDocumentedContracts:
             ):
                 return partly_zero_result(conditional_residual)
 
-        wheel = Wheel(obs, num_frequency_divisions=8)
+        wheel = Wheel(obs, num_frequency_divisions=8, output_path=fresh_output_path())
         wheel.add(PartlyZero())
         wheel.run(2)
         np.testing.assert_array_equal(wheel.contribution("p")["T"], 0.0)
@@ -1001,7 +1070,9 @@ class TestDocumentedContracts:
         block = Numbered("x", 0.0)
         block.name = 5
         with pytest.raises(ValueError, match="non-empty string"):
-            Wheel(observed, num_frequency_divisions=8).add(block)
+            Wheel(
+                observed, num_frequency_divisions=8, output_path=fresh_output_path()
+            ).add(block)
 
     def test_missing_name_gets_the_protocol_message(self, observed):
         class Anonymous:
@@ -1022,7 +1093,9 @@ class TestDocumentedContracts:
                 return conditional_residual.zero_block_state()
 
         with pytest.raises((ValueError, TypeError), match="name"):
-            Wheel(observed, num_frequency_divisions=8).add(Anonymous())
+            Wheel(
+                observed, num_frequency_divisions=8, output_path=fresh_output_path()
+            ).add(Anonymous())
 
 
 class TestObservedDataIsChecked:
@@ -1035,7 +1108,7 @@ class TestObservedDataIsChecked:
         with pytest.raises(
             ValueError, match=r"observed_data.channel_data\['E'\] has non-finite"
         ):
-            Wheel(obs, num_frequency_divisions=8)
+            Wheel(obs, num_frequency_divisions=8, output_path=fresh_output_path())
 
     def test_the_message_points_at_the_missing_gap_support(self, rng):
         """NaN is how a user marks a gap today, and gaps are not in the
@@ -1043,10 +1116,15 @@ class TestObservedDataIsChecked:
         obs = make_observed(rng)
         obs.channel_data["A"][:3] = np.nan
         with pytest.raises(ValueError, match="no data-quality mask"):
-            Wheel(obs, num_frequency_divisions=8)
+            Wheel(obs, num_frequency_divisions=8, output_path=fresh_output_path())
 
     def test_finite_data_constructs_normally(self, observed):
-        assert Wheel(observed, num_frequency_divisions=8).residual() is not None
+        assert (
+            Wheel(
+                observed, num_frequency_divisions=8, output_path=fresh_output_path()
+            ).residual()
+            is not None
+        )
 
     def test_covariance_subclass_cannot_skip_grid_validation(self, observed):
         """Wheel and FixedNoiseBlock copy through Covariance's own methods, so
@@ -1067,7 +1145,9 @@ class TestObservedDataIsChecked:
             channel_names=covariance.channel_names,
             grid=covariance.grid,
         )
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         with pytest.raises(ValueError, match="grid"):
             wheel.add(FixedNoiseBlock("fixed", unchecked))
         assert len(wheel.ledger) == 0
@@ -1086,7 +1166,9 @@ class TestObservedDataIsChecked:
             ):
                 return BlockState(covariance=unchecked)
 
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(PublishesUnchecked("noise"))
         with pytest.raises(ValueError, match="grid"):
             wheel.run(1)
@@ -1106,7 +1188,9 @@ class TestObservedDataIsChecked:
             channel_names=observed.channel_names,
             grid=home_white.grid,
         )
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(FixedNoiseBlock("fixed", compatible), data_domain="wdm")
         assert type(wheel._noise_sum.total) is Covariance
         assert wheel._noise_sum.total is not compatible
@@ -1123,7 +1207,9 @@ class TestObservedDataIsChecked:
             ):
                 return BlockState(covariance=compatible)
 
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(PublishesCompatible("noise"), data_domain="wdm")
         assert type(wheel._noise_sum.total) is Covariance
         assert type(wheel.ledger["noise"].covariance) is Covariance
@@ -1147,12 +1233,11 @@ class TestRecordingViews:
         self, observed, tmp_path, data_domain
     ):
         with Wheel(
-            observed, num_frequency_divisions=8, output_path=tmp_path / "c.h5"
+            observed, num_frequency_divisions=8, output_path=tmp_path / "campaign"
         ) as wheel:
             block = _Poke("poke")
             wheel.add(block, data_domain=data_domain)
             before = wheel.observed_data
-            assert wheel.l2 is not None
             with pytest.raises(ValueError, match="read-only"):
                 wheel.l2.states(0, [block])
             for ch, values in before.channel_data.items():
@@ -1163,12 +1248,22 @@ class TestRecordingViews:
     def test_a_second_reader_can_open_the_file_while_recording(
         self, observed, tmp_path, data_domain
     ):
-        path = tmp_path / "c.h5"
+        path = tmp_path / "campaign"
         with Wheel(observed, num_frequency_divisions=8, output_path=path) as wheel:
             wheel.add(EchoBlock("echo"), data_domain=data_domain)
             wheel.run(1)
-            with L2Data.open(path) as reader:
-                assert reader.num_steps == 1
-                assert reader.home_grid == wheel.home_grid
+            reader = L2Data.open(path)
+            assert reader.num_steps == 1
+            assert reader.home_grid == wheel.home_grid
             wheel.run(1)
-            assert wheel.l2 is not None and wheel.l2.num_steps == 2
+            assert wheel.l2.num_steps == 2
+
+
+def test_output_path_is_required(observed):
+    with pytest.raises(TypeError, match="output_path"):
+        Wheel(observed, num_frequency_divisions=8)  # type: ignore[call-arg]
+
+
+def test_observed_data_must_be_l1data(tmp_path):
+    with pytest.raises(TypeError, match="observed_data must be L1Data"):
+        Wheel({"A": np.zeros(8)}, output_path=tmp_path / "c", num_frequency_divisions=2)  # type: ignore[arg-type]

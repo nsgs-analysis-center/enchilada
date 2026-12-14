@@ -10,7 +10,9 @@ without fitting a model.
 """
 
 import json
+import tempfile
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 
@@ -86,8 +88,14 @@ def run_example():
     restored_signal = transform(wdm_signal, "time", reference_data=wdm_data)
 
     # The campaign lives on a WDM home grid (8 rows x 16 columns for 128 samples)
-    # and serves each block on the grid it asks for.
-    wheel = Wheel(observed, num_frequency_divisions=8, random_seed=3)
+    # and serves each block on the grid it asks for. It records every block's
+    # parameters in a new folder.
+    wheel = Wheel(
+        observed,
+        output_path=Path(tempfile.mkdtemp()) / "campaign",
+        num_frequency_divisions=8,
+        random_seed=3,
+    )
     blocks = {}
     for domain in ("time", "frequency", "wdm"):
         block = DomainEcho(domain, domain)

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 import pytest
 
+from _campaign import fresh_output_path
 from conftest import white_covariance
 from enchilada import (
     Block,
@@ -119,7 +120,12 @@ def test_block_without_initial_sample_is_refused(observed):
 
     assert not isinstance(SampleOnly(), Block)
     assert isinstance(StartingBlock(), Block)
-    wheel = Wheel(observed, num_frequency_divisions=8, random_seed=1)
+    wheel = Wheel(
+        observed,
+        num_frequency_divisions=8,
+        random_seed=1,
+        output_path=fresh_output_path(),
+    )
     before = deepcopy(wheel._rng.bit_generator.state)
     with pytest.raises(TypeError) as excinfo:
         wheel.add(SampleOnly())
@@ -145,7 +151,12 @@ def test_registration_calls_initial_sample_once_with_the_block_inputs(observed):
             )
             return super().initial_sample(conditional_residual, covariance, rng=rng)
 
-    wheel = Wheel(observed, num_frequency_divisions=8, random_seed=5)
+    wheel = Wheel(
+        observed,
+        num_frequency_divisions=8,
+        random_seed=5,
+        output_path=fresh_output_path(),
+    )
     block = ChecksAliasing()
     wheel.add(block)
     assert len(block.state.starts) == 1
@@ -163,7 +174,7 @@ def test_registration_calls_initial_sample_once_with_the_block_inputs(observed):
 
 
 def test_initial_sample_receives_the_campaign_covariance(observed):
-    wheel = Wheel(observed, num_frequency_divisions=8)
+    wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
     wheel.add(FixedNoiseBlock("noise", white_covariance(observed, 0.25)))
     block = StartingBlock()
     wheel.add(block)
@@ -181,7 +192,12 @@ def test_initial_sample_consumes_the_campaign_rng_reproducibly(observed):
             return super().initial_sample(conditional_residual, covariance, rng=rng)
 
     def start(seed, block):
-        wheel = Wheel(observed, num_frequency_divisions=8, random_seed=seed)
+        wheel = Wheel(
+            observed,
+            num_frequency_divisions=8,
+            random_seed=seed,
+            output_path=fresh_output_path(),
+        )
         wheel.add(block)
         wheel.run(1)
         return wheel.ledger["starting"].parameters["amplitude"], block.state.draw
@@ -213,7 +229,12 @@ def test_initial_sample_receives_inputs_on_the_selected_grid_and_round_trips(
 ):
     arrival = transform(observed, arrival_domain)
     block_options = {"num_time_divisions": 4} if block_domain == "wdm" else {}
-    wheel = Wheel(arrival, num_frequency_divisions=8, random_seed=23)
+    wheel = Wheel(
+        arrival,
+        num_frequency_divisions=8,
+        random_seed=23,
+        output_path=fresh_output_path(),
+    )
     block = StartingBlock()
     wheel.add(block, data_domain=block_domain, **block_options)
     residual, _, _ = block.state.starts[0]
@@ -253,7 +274,7 @@ def test_adopted_start_is_an_independent_snapshot(observed):
             returned["noise"] = start
             return start
 
-    wheel = Wheel(observed, num_frequency_divisions=8)
+    wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
     wheel.add(RememberedNoise())
     wheel.add(RememberedStart())
     start = returned["start"]
@@ -312,7 +333,12 @@ def test_failed_initial_sample_leaves_registration_and_rng_unchanged(
         "covariance": (ValueError, "declares role 'signal'"),
         "copy": (RuntimeError, "start state cannot be copied"),
     }[failure]
-    wheel = Wheel(observed, num_frequency_divisions=8, random_seed=7)
+    wheel = Wheel(
+        observed,
+        num_frequency_divisions=8,
+        random_seed=7,
+        output_path=fresh_output_path(),
+    )
     before = deepcopy(wheel._rng.bit_generator.state)
     with pytest.raises(expected, match=message):
         wheel.add(FailingStart(), data_domain=block_domain)
@@ -361,7 +387,7 @@ def test_start_without_signal_can_sample_in_selected_domain(observed, with_noise
             self.state.counter += 1
             return current_block_state
 
-    wheel = Wheel(observed, num_frequency_divisions=8)
+    wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
     block = NoiseOrNothing()
     wheel.add(block, data_domain="frequency")
     wheel.run(1)
@@ -388,7 +414,7 @@ def test_a_noise_block_must_publish_a_covariance_on_every_call(observed):
         def sample(self, conditional_residual, covariance, current_block_state, *, rng):
             return BlockState(parameters={"variance": 0.25})
 
-    wheel = Wheel(observed, num_frequency_divisions=8)
+    wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
     wheel.add(DropsNoise())
     np.testing.assert_allclose(wheel.residual().channel_data["A"], 5)
     np.testing.assert_allclose(wheel.covariance.A, 0.25 / observed.fs)
@@ -403,7 +429,12 @@ def test_a_noise_block_must_publish_a_covariance_on_every_call(observed):
 
 
 def test_two_noise_starts_add_and_the_second_receives_the_first(observed):
-    wheel = Wheel(observed, num_frequency_divisions=8, random_seed=3)
+    wheel = Wheel(
+        observed,
+        num_frequency_divisions=8,
+        random_seed=3,
+        output_path=fresh_output_path(),
+    )
     first, second = noise_start(1.0), noise_start(2.0)
     first.name, second.name = "first", "second"
     wheel.add(first)
@@ -425,7 +456,7 @@ def test_check_block_can_exercise_a_configured_start(observed):
 
 
 def test_later_blocks_start_from_the_residual_of_earlier_starts(observed):
-    wheel = Wheel(observed, num_frequency_divisions=8)
+    wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
     first, second = StartingBlock(amplitude=2.0), StartingBlock(amplitude=1.0)
     first.name, second.name = "first", "second"
     wheel.add(first)
@@ -439,7 +470,12 @@ def test_later_blocks_start_from_the_residual_of_earlier_starts(observed):
 
 
 def test_a_signal_block_on_another_grid_receives_the_translated_covariance(observed):
-    wheel = Wheel(observed, num_frequency_divisions=8, random_seed=3)
+    wheel = Wheel(
+        observed,
+        num_frequency_divisions=8,
+        random_seed=3,
+        output_path=fresh_output_path(),
+    )
     wheel.add(FixedNoiseBlock("noise", white_covariance(observed, 0.25)))
     block = StartingBlock()
     wheel.add(block, data_domain="frequency")
@@ -455,7 +491,7 @@ def test_a_signal_block_on_another_grid_receives_the_translated_covariance(obser
 
 
 def test_start_that_publishes_a_covariance_is_handed_to_the_next_block(observed):
-    wheel = Wheel(observed, num_frequency_divisions=8)
+    wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
     noise, signal = noise_start(0.5), StartingBlock()
     noise.name = "noise"
     wheel.add(noise)

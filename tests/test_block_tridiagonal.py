@@ -14,6 +14,7 @@ from domania.wilson.grid import cells
 from domania.wilson.matrix import build_W
 from scipy.sparse import csr_array
 
+from _campaign import fresh_output_path
 from conftest import white_covariance
 from enchilada import (
     BlockState,
@@ -448,7 +449,7 @@ def test_each_block_receives_the_noise_on_its_own_grid(observed):
     noise, floor = noise_on(observed), white_covariance(observed, 0.5)
     home = Reader("home")
     other, frequency, time = Reader("other"), Reader("frequency"), Reader("time")
-    wheel = Wheel(observed, num_frequency_divisions=NF)
+    wheel = Wheel(observed, num_frequency_divisions=NF, output_path=fresh_output_path())
     wheel.add(FixedNoiseBlock("white", floor))
     wheel.add(FixedNoiseBlock("coloured", noise), data_domain="wdm")
     wheel.add(home, data_domain="wdm")
@@ -471,7 +472,7 @@ def test_each_block_receives_the_noise_on_its_own_grid(observed):
 
 def test_a_noise_block_off_the_home_grid_is_translated_onto_it(observed):
     noise = noise_on(observed, OTHER_NF)
-    wheel = Wheel(observed, num_frequency_divisions=NF)
+    wheel = Wheel(observed, num_frequency_divisions=NF, output_path=fresh_output_path())
     with pytest.raises(ValueError, match="the block is registered on grid"):
         wheel.add(FixedNoiseBlock("noise", noise))  # the observation's time grid
     wheel.add(
@@ -517,7 +518,7 @@ def test_check_block_compares_a_rebuilt_one(observed):
 
 
 def test_a_campaign_file_rebuilds_the_sum(observed, tmp_path):
-    path = tmp_path / "campaign.h5"
+    path = tmp_path / "campaign"
     blocks = [
         FixedNoiseBlock("home", noise_on(observed)),
         FixedNoiseBlock("other", noise_on(observed, OTHER_NF)),
@@ -529,5 +530,5 @@ def test_a_campaign_file_rebuilds_the_sum(observed, tmp_path):
         wheel.add(blocks[2])
         wheel.run(1)
         expected = dense(wheel.covariance)
-    with L2Data.open(path) as recorded:
-        np.testing.assert_array_equal(dense(recorded.covariance(1, blocks)), expected)
+    recorded = L2Data.open(path)
+    np.testing.assert_array_equal(dense(recorded.covariance(1, blocks)), expected)

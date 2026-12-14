@@ -17,8 +17,8 @@ data_domain="time"; the floor may be published on any grid, since Wheel
 translates it onto the home grid and hands it to the excess block translated
 onto that time grid (exact for a white floor). One excess variance is shared
 across all channels. ExcessNoiseBlock refuses a None floor, so it must be
-registered after another noise block. The Wheel records both blocks to a
-campaign file and the excess-variance chain is read back from it with
+registered after another noise block. The Wheel records both blocks in a
+campaign folder and the excess-variance chain is read back from it with
 `wheel.l2`. Run with:
 
     uv run --no-sync python examples/noise_floor.py
@@ -194,7 +194,7 @@ def run_example(
 ) -> dict[str, Any]:
     """Run the campaign; return the excess posterior summary and the Wheel.
 
-    The Wheel records to a campaign file in a temporary directory removed at
+    The Wheel records to a campaign folder in a temporary directory removed at
     return, and the chain is read back from it; the returned Wheel is closed.
     """
     if not 0 <= burn_in < n_cycles:
@@ -215,7 +215,7 @@ def run_example(
             observed,
             num_frequency_divisions=32,  # the WDM home grid: 32 rows x 64 columns
             random_seed=int(campaign_seed.generate_state(1)[0]),
-            output_path=Path(directory) / "noise_floor.h5",
+            output_path=Path(directory) / "noise_floor",
         ) as wheel:
             # Both are noise blocks. The floor must go first because the excess
             # block refuses to start without it; Wheel keeps floor + excess as the
@@ -235,10 +235,8 @@ def run_example(
                     )
 
             wheel.run(n_cycles, on_cycle_complete=report)
-            l2 = wheel.l2
-            assert l2 is not None  # the Wheel was given an output_path
-            # Entry 0 is the start; entries 1..n_cycles follow the cycles.
-            samples = l2.chain("excess", "variance")[burn_in + 1 :]
+            # Row 0 is the start; rows 1..n_cycles follow the cycles.
+            samples = wheel.l2.chain("excess", "variance")[burn_in + 1 :]
     return {
         "posterior_mean": float(samples.mean()),
         "posterior_std": float(samples.std()),

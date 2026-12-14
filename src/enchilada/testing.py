@@ -1,18 +1,20 @@
 """Helpers for checking the Wheel/Block exchange contract end to end."""
 
+import tempfile
 from collections.abc import Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from enchilada._l2_format import STORED_DTYPES
 from enchilada.block import Block
 from enchilada.block_state import BlockState, check_on_grid
 from enchilada.block_tridiagonal import AnyCovariance, BlockTridiagonalCovariance
 from enchilada.data import L1Data
 from enchilada.domains import Grid
-from enchilada.l2 import STORED_DTYPES
 from enchilada.translation import _state_on_grid, transform
 from enchilada.wheel import Wheel
 
@@ -297,32 +299,36 @@ def check_block(
         grid_options = {"data_domain": "wdm", "num_frequency_divisions": rows}
         if num_frequency_divisions is None and num_time_divisions is None:
             num_frequency_divisions = rows
-    wheel = Wheel(
-        observed_data=wheel_data,
-        num_frequency_divisions=num_frequency_divisions,
-        num_time_divisions=num_time_divisions,
-        random_seed=random_seed,
-    )
-    reference = _zeroed(observed_data)
-    home_grid = wheel.home_grid
-    for noise_block in noise_blocks:
-        wheel.add(block_to_register=noise_block, **grid_options)
-    wheel.add(block_to_register=block_under_test, **grid_options)
-    first_entry = wheel.ledger[block_under_test.name]
-    _check_round_trip(block_under_test, first_entry, reference, home_grid, "step 0")
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        Wheel(
+            observed_data=wheel_data,
+            output_path=Path(directory) / "check_block",
+            num_frequency_divisions=num_frequency_divisions,
+            num_time_divisions=num_time_divisions,
+            random_seed=random_seed,
+        ) as wheel,
+    ):
+        reference = _zeroed(observed_data)
+        home_grid = wheel.home_grid
+        for noise_block in noise_blocks:
+            wheel.add(block_to_register=noise_block, **grid_options)
+        wheel.add(block_to_register=block_under_test, **grid_options)
+        first_entry = wheel.ledger[block_under_test.name]
+        _check_round_trip(block_under_test, first_entry, reference, home_grid, "step 0")
 
-    def verify(cycle_index: int, campaign: Wheel) -> None:
-        entry = campaign.ledger[block_under_test.name]
-        _check_round_trip(
-            block_under_test, entry, reference, home_grid, f"step {cycle_index + 1}"
-        )
+        def verify(cycle_index: int, campaign: Wheel) -> None:
+            entry = campaign.ledger[block_under_test.name]
+            _check_round_trip(
+                block_under_test, entry, reference, home_grid, f"step {cycle_index + 1}"
+            )
 
-    wheel.run(num_cycles=num_cycles, on_cycle_complete=verify)
-    if num_cycles > 0:
-        _check_round_trip(
-            block_under_test,
-            first_entry,
-            reference,
-            home_grid,
-            f"step 0, rebuilt again after {num_cycles} cycles",
-        )
+        wheel.run(num_cycles=num_cycles, on_cycle_complete=verify)
+        if num_cycles > 0:
+            _check_round_trip(
+                block_under_test,
+                first_entry,
+                reference,
+                home_grid,
+                f"step 0, rebuilt again after {num_cycles} cycles",
+            )

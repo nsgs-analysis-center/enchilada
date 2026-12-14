@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from _campaign import fresh_output_path
 from enchilada import BlockState, Wheel
 
 
@@ -23,7 +24,7 @@ class AmplitudeUpdate:
 
 
 def test_ledger_identity_is_reflexive_and_snapshots_are_stable(observed):
-    wheel = Wheel(observed, num_frequency_divisions=8)
+    wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
     wheel.add(AmplitudeUpdate())
     assert wheel.ledger == wheel.ledger
     snapshot = wheel.ledger.snapshot()
@@ -39,7 +40,7 @@ def test_ledger_identity_is_reflexive_and_snapshots_are_stable(observed):
 
 
 def test_empty_and_populated_snapshot_names_follow_registration(observed):
-    wheel = Wheel(observed, num_frequency_divisions=8)
+    wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
     assert wheel.ledger.snapshot() == {}
     wheel.add(AmplitudeUpdate())
     assert list(wheel.ledger.snapshot()) == list(wheel.ledger) == ["amplitudes"]

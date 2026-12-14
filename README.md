@@ -15,8 +15,8 @@ noise blocks' covariances, and a `Ledger` containing each block's accepted
 `BlockState`: an optional signal template, an optional covariance, and physical
 parameters. The campaign lives on one WDM grid chosen at construction, its
 *home grid*; every block is served on the grid it asks for. Every block declares
-its role, `"signal"` or `"noise"`, as an attribute. Given an output path, the
-Wheel also records every block's parameters, step by step, to a campaign file.
+its role, `"signal"` or `"noise"`, as an attribute. The Wheel also records
+every block's parameters, step by step, in a campaign folder it creates.
 Each block owns its sampler continuation state and diagnostics. The Wheel supplies
 the data minus all other blocks' signals, the covariance the block's role
 receives, and the block's accepted physical state, then validates and adopts
@@ -47,7 +47,8 @@ uv sync
 or with pip: `pip install -e .`
 
 The core depends on NumPy (`>=2.1`), SciPy (`>=1.14.1`), h5py (`>=3.12.1`, for
-the campaign file) and [domania](https://pypi.org/project/domania/)
+orbit and Mojito files), pyarrow (`>=18`), pandas (`>=2.2.3`, both for the
+campaign output) and [domania](https://pypi.org/project/domania/)
 (`>=3.0,<4`), which performs the WDM transforms. GBGPU, Eryn, and LISA Analysis
 Tools are confined to the optional galactic-binary example. Installing enchilada or
 any of its extras does not install them; running that example requires the
@@ -77,6 +78,9 @@ enough to watch the Wheel hand each block its residual. The whole thing is:
 
 <!-- runnable -->
 ```python
+import tempfile
+from pathlib import Path
+
 import numpy as np
 from enchilada import L1Data, Wheel
 from enchilada.testing import EchoBlock
@@ -98,7 +102,12 @@ mbhb = EchoBlock(name="mbhb")
 
 # The campaign lives on a WDM home grid: 32 rows x 32 columns for 1024 samples.
 # EchoBlock declares role = "signal"; Wheel reads the attribute at add.
-wheel = Wheel(observed_data=observed, num_frequency_divisions=32)
+# The Wheel records every block's parameters in a new folder.
+wheel = Wheel(
+    observed_data=observed,
+    output_path=Path(tempfile.mkdtemp()) / "campaign",
+    num_frequency_divisions=32,
+)
 wheel.add(block_to_register=ucb)
 wheel.add(block_to_register=mbhb)
 wheel.run(num_cycles=3)
@@ -176,10 +185,11 @@ Implement the `Block` protocol:
   registered grid). Use only the parameters, the block's constructor
   configuration and `reference_data`'s grid metadata and orbit, never its
   channel values, a random stream or anything `sample` changes. Values read
-  back from a campaign file arrive as numpy types (`np.float64`, `np.int64`,
-  `np.bool_`, and a list as an ndarray), so avoid `isinstance(x, int)` and list
-  operations. The simplest block ends `initial_sample` and `sample` by calling
-  it. `check_block` and `L2Data` call it; the Wheel never does during sampling.
+  back from the campaign output arrive as numpy types (`np.float64`,
+  `np.int64`, `np.bool_`, and a list as an ndarray), so avoid
+  `isinstance(x, int)` and list operations. The simplest block ends
+  `initial_sample` and `sample` by calling it. `check_block` and `L2Data` call
+  it; the Wheel never does during sampling.
 
 `conditional_residual` is an `L1Data`; `covariance` is a `Covariance` (or a
 [`BlockTridiagonalCovariance`](#block-tridiagonal-noise)) on the same
@@ -244,11 +254,10 @@ One `sample()` call is one block's turn in a Wheel cycle. It may perform many
 internal sampler steps. EchoBlock's `state.num_sample_calls` counts calls to
 `sample()`, not individual sampler draws; its `state.metadata` holds diagnostics.
 
-Published parameters must support deep copying and, when the Wheel records a
-campaign file, be recordable (see [Campaign output](#campaign-output)). Keep
-open files, processes, GPU resources, and sampler history on the block or in an
-external sink, outside `BlockState`. A returned `L1Data` is rejected: blocks
-return a `BlockState`.
+Published parameters must support deep copying and be recordable (see
+[Campaign output](#campaign-output)). Keep open files, processes, GPU
+resources, and sampler history on the block or in an external sink, outside
+`BlockState`. A returned `L1Data` is rejected: blocks return a `BlockState`.
 
 Every block draws or constructs its own start. `Wheel.add` calls the block's
 `initial_sample` once with the observations minus the adopted starts of the
@@ -301,7 +310,12 @@ from enchilada import Covariance, FixedNoiseBlock, Wheel
 noise = Covariance.like(
     observed, {ch: np.full(observed.N, 0.25) for ch in observed.channel_names}
 )
-wheel = Wheel(observed_data=observed, num_frequency_divisions=32, random_seed=42)
+wheel = Wheel(
+    observed_data=observed,
+    output_path="campaign",
+    num_frequency_divisions=32,
+    random_seed=42,
+)
 wheel.add(FixedNoiseBlock("instrument", noise))
 ```
 
@@ -397,7 +411,7 @@ Wheel uses descriptive arguments at each entry point:
 
 | Entry point | Signature |
 | --- | --- |
-| Constructor | `Wheel(observed_data, *, num_frequency_divisions=None, num_time_divisions=None, random_seed=None, output_path=None)`; observations as read (time series, or their Fourier transform; WDM is refused) need one count (the other is derived); `output_path` records the campaign file |
+| Constructor | `Wheel(observed_data, *, output_path, num_frequency_divisions=None, num_time_divisions=None, random_seed=None, write_every=1)`; observations as read (time series, or their Fourier transform; WDM is refused) need one count (the other is derived); `output_path` is the new campaign folder, `write_every` the number of cycles between its writes |
 | Register a block | `add(block_to_register, *, data_domain=None, num_frequency_divisions=None, num_time_divisions=None, fixed=False)`; `None` serves the observations' own grid, `data_domain="wdm"` without counts the home grid; a `fixed` block keeps its start and is never sampled |
 | Sample complete cycles | `run(num_cycles, on_cycle_complete=None)` |
 | Read a residual | `residual(exclude_block_name=None)` |
@@ -406,10 +420,10 @@ Wheel uses descriptive arguments at each entry point:
 | A known noise model | `FixedNoiseBlock(name, covariance)`, a block with `role = "noise"` |
 | Add two covariances | `noise_a + noise_b` (same grid and channel order) |
 | Translate a covariance | `transform(noise, target_domain, *, num_frequency_divisions=None, num_time_divisions=None)` (for a `Covariance`, the diagonal spectral-model rule below) |
-| Close the campaign file | `close()`; `with Wheel(...) as wheel:` closes on exit |
-| Open the campaign file | `wheel.l2` live; `L2Data.open(path, *, observed_data=None)` afterwards |
-| Read recorded values | `parameters(name, step=-1)`, `chain(name, key)`, `entries(name, key)` |
-| Rebuild from the file | `states`, `covariance` (home grid), `residual(step, blocks)` (observation grid) |
+| Close the campaign output | `close()` writes what waits; `with Wheel(...) as wheel:` closes on exit |
+| Read the campaign output | `wheel.l2` live; `L2Data.open(path, *, observed_data=None)` from any process |
+| Read recorded values | `parameters(name, step=-1)`, `chain(name, key)`, `table(name)` |
+| Rebuild from the output | `states`, `covariance` (home grid), `residual(step, blocks)` (observation grid) |
 | Implemented by every block | `block.state_from_parameters(parameters, reference_data)` |
 
 Inspect `wheel.home_grid`, `wheel.observed_data`, `wheel.working_residual`,
@@ -430,13 +444,13 @@ published states, including normal dictionary methods such as `items()`. A Ledge
 compares by identity; compare arrays and parameters explicitly when comparing
 campaigns.
 
-The campaign file holds posterior history (see
+The campaign output holds posterior history (see
 [Campaign output](#campaign-output)); Ledger retains current accepted physical
 states only. `run(num_cycles, on_cycle_complete=callback)` calls
 `callback(cycle_index, wheel)` once every block in a cycle has accepted its
-state and the cycle has been recorded; use it to monitor progress. The index is
-zero-based and restarts at zero for each `run` call (the file's steps do not). A
-partially failed cycle does not invoke the callback.
+state; use it to monitor progress. The index is zero-based and restarts at zero
+for each `run` call (the recorded steps do not). A partially failed cycle does
+not invoke the callback.
 
 A failed call, an invalid state, a publication the block's role forbids or
 lacks, or a failed copy leaves that block's accepted state, the noise sum, the
@@ -463,13 +477,14 @@ check_block(
 )
 ```
 
-This builds a scratch Wheel on an 8-row home grid, registers each block in
+This builds a scratch Wheel on an 8-row home grid, recording into a temporary
+folder (so the parameters must be recordable), registers each block in
 `noise_blocks` (each must declare `role = "noise"`), then the block under test,
 which calls its `initial_sample` on the grid of `observed_data`, then runs the
 requested number of sampling cycles, advancing the supplied blocks' own state.
 After registration (step 0) and after every cycle it calls
 `state_from_parameters` with the ledger entry's parameters, converted to numpy
-types as a campaign file returns them, and a zero-valued copy of
+types as the campaign output returns them, and a zero-valued copy of
 `observed_data`; after the last cycle it rebuilds step 0 once more. The rebuilt
 template, moved onto the home grid as the Wheel moves a published one, and the
 rebuilt covariance must match the ledger's to a relative 1e-9, so a rebuild
@@ -494,59 +509,64 @@ block; its README has the steps and the caveats.
 
 ## Campaign output
 
-Give the Wheel a path and it records the campaign itself: every block's
-parameters at registration (the block's entry 0, at step `first_step(name)`)
-and after each complete cycle, appended to
-an HDF5 file and flushed, no callback needed. Templates are not stored.
-A block rebuilds its state from its parameters through `state_from_parameters`,
-so the file holds what the fit learned and the blocks hold how to render it.
+The Wheel records the campaign itself, in the new folder `output_path` names:
+every block's parameters at registration (the block's row 0, at step
+`first_step(name)`) and after each complete cycle, no callback needed.
+Templates are not stored. A block rebuilds its state from its parameters
+through `state_from_parameters`, so the folder holds what the fit learned and
+the blocks hold how to render it.
 
 ```python
 with Wheel(
-    observed, num_frequency_divisions=32, random_seed=0, output_path="campaign.h5"
+    observed, output_path="campaign", num_frequency_divisions=32, random_seed=0
 ) as wheel:
     wheel.add(FixedNoiseBlock("noise", covariance))
     wheel.add(my_block)
     wheel.run(1000)
-    l2 = wheel.l2
-    assert l2 is not None
     # (1001,): the start, then one row per cycle
-    chain = l2.chain(my_block.name, "amplitude")
+    chain = wheel.l2.chain(my_block.name, "amplitude")
     # the observation minus every signal block, as wheel.working_residual
-    latest = l2.residual(-1, [my_block])
+    latest = wheel.l2.residual(-1, [my_block])
 
 from enchilada import L2Data
 
-with L2Data.open("campaign.h5", observed_data=observed) as l2:
-    print(l2.num_steps, l2.block_names, l2.home_grid)
-    parameters = l2.parameters(my_block.name, step=500)
-    # {name: BlockState}, templates on the home grid as in wheel.ledger
-    states = l2.states(500, [my_block])
-    residual = l2.residual(500, [my_block])
+l2 = L2Data.open("campaign", observed_data=observed)
+print(l2.num_steps, l2.block_names, l2.home_grid)
+table = l2.table(my_block.name)  # a pandas DataFrame indexed by step
+parameters = l2.parameters(my_block.name, step=500)
+# {name: BlockState}, templates on the home grid as in wheel.ledger
+states = l2.states(500, [my_block])
+residual = l2.residual(500, [my_block])
 ```
 
-When a path is given, parameters must be recordable: numeric scalars or arrays
-(bool, integer, float or complex), with the key set and each key's dtype kind
-and number of dimensions fixed at registration; shapes may change from step to
-step. A state that breaks these rules is refused like an off-grid template and
-changes nothing. Without a path nothing is recorded and parameters need only
-support deep copying.
+The folder holds `campaign.json`, with the observation's grid and conventions,
+the home grid, and each block's name, role, first step, grid and parameter
+layout, and `blocks/<i>.arrows`, one zstd-compressed Arrow IPC stream per block
+in registration order: a `step` column, then one column per parameter. The
+Wheel creates the folder and refuses an existing path with `FileExistsError`;
+there is no restart format (see [Known limitations](#known-limitations)).
+
+Parameters must be recordable: string keys other than `"step"` and numeric
+scalars or arrays (bool, integer, float or complex), with the key set and each
+key's dtype kind and shape fixed at registration; an array needs at least one
+value. A block whose number of sources varies publishes its arrays at the
+largest size it allows, padded with NaN for floats; an integer or bool array
+cannot hold NaN, so publish a mask parameter beside it. A state that breaks
+these rules is refused like an off-grid template and changes nothing.
 
 Steps are global: step 0 holds the starts of the blocks added before the first
-`run`, and step `s` the state after the
-`s`-th complete cycle counted over every `run` call. (`on_cycle_complete`'s
-`cycle_index` restarts at zero each `run`; inside the callback
-`wheel.l2.num_steps` is the step just recorded.) A cycle that fails part-way
-records nothing, and negative steps count back from the latest. (A block added
-after such a failed cycle draws its start against the in-memory states the file
-never holds, so `residual` at that step is not the residual the block saw.)
-`parameters(name, step)` returns one step as a dict of numpy scalars and arrays
-in the recorded key order. `chain(name, key)` stacks one key into an array of
-shape `(entries, *shape)` and raises `ValueError` if the shape changes;
-`entries(name, key)` returns the same values as a list, for a reversible-jump
-block whose arrays change length. Row `i` of either is step
-`first_step(name) + i` and row 0 is the start, so `chain[burn_in + 1:]` keeps
-the cycles after a burn-in for a block registered before the first `run`.
+`run`, and step `s` the state after the `s`-th complete cycle counted over
+every `run` call (`on_cycle_complete`'s `cycle_index` restarts at zero each
+`run`). A cycle that fails part-way records nothing, and negative steps count
+back from the latest. (A block added after such a failed cycle draws its start
+against the in-memory states the output never holds, so `residual` at that
+step is not the residual the block saw.) `parameters(name, step)` returns one
+step as a dict of numpy scalars and arrays in the recorded key order.
+`chain(name, key)` stacks one key into an array of shape `(rows, *shape)`;
+`table(name)` returns every key as a pandas DataFrame indexed by step, a cell
+of an array parameter holding its array. Row `i` is step `first_step(name) + i`
+and row 0 is the start, so `chain[burn_in + 1:]` keeps the cycles after a
+burn-in for a block registered before the first `run`.
 
 `states`, `covariance` (the noise sum) and `residual` (the observation minus
 every signal template) rebuild through `state_from_parameters`, so they take
@@ -556,7 +576,7 @@ blocks given. `residual` needs the observation: pass `observed_data=` to
 `L2Data.open`, which also gives the rebuilds the orbit (without it they see a
 zero-valued reference with no orbit). `wheel.l2` has the Wheel's observation.
 
-The file records the observation's grid and the Wheel's home grid
+The folder records the observation's grid and the Wheel's home grid
 (`l2.observation_grid`, `l2.home_grid`) beside each block's registered grid
 (`l2.block_grid(name)`). Each block rebuilds on its registered grid and the
 results are combined on the home grid, as the Wheel combines them: `states` holds
@@ -567,16 +587,32 @@ observation on the home grid minus the templates, brought back to the
 observation grid by one exact transform, as `wheel.working_residual` is, so the
 two compare directly.
 
-`wheel.close()`, or leaving the `with` block, closes the file. Each record is
-flushed before `on_cycle_complete` runs, so a crash loses at most the cycle in
-progress. If a write fails (a full disk, say), `add` or `run` raises; the
-campaign in memory stays intact and one record ahead of the file, the file
-stays readable up to its last complete step, and the Wheel refuses further
-`add` and `run` with `RuntimeError`. An existing file at the path raises
-`FileExistsError`: there is no restart format (see
-[Known limitations](#known-limitations)). HDF5's file locking refuses the file
-to other processes while the Wheel holds it; read it in-process through
-`wheel.l2`, or after `close()`.
+Rows wait in memory and are written every `write_every` complete cycles
+(default 1), after each `add`, at the end of each `run` and at `close()`, which
+leaving the `with` block calls; a crash loses only the rows not yet written.
+`wheel.l2` reads the folder, so it shows a cycle once the cycle is written:
+inside `on_cycle_complete` with `write_every=1`, `wheel.l2.num_steps` is the
+step just completed; with a larger value it lags until the next write.
+Each write costs about 600 bytes of Arrow bookkeeping per block, and reading
+costs time per write: after 100,000 cycles a block of ten scalar parameters
+takes 100 MB and 6 s to read at `write_every=1`, 9 MB and 0.1 s at
+`write_every=100`. A reader rereads a block's whole stream whenever it changes,
+so reading `wheel.l2` inside every callback of a long campaign gets slow; raise
+`write_every` when cycles are fast.
+`L2Data.open` reads the folder from any process, also while a Wheel writes it,
+and shows only the steps every block has written, skipping a batch that a crash
+cut short. It keeps no file open, so there is nothing to close. If a write
+fails (a full disk, say), that `add` or `run` raises; the campaign in memory
+stays intact and ahead of the folder, the folder keeps what was written, and
+the Wheel refuses further `add` and `run` with `RuntimeError`. After `close()`
+they raise `ValueError`.
+
+The streams also read without enchilada:
+`pyarrow.ipc.open_stream(path).read_pandas()` returns a block's `step` column
+and one column per parameter, an array as a flat list of its values in C order
+and a complex value as (real, imaginary) float64 pairs; `campaign.json` holds
+the shapes. They are Arrow streams, not Arrow files, so `pd.read_feather` does
+not read them, and a raw read raises on a batch that a crash cut short.
 
 ## Time, frequency, and WDM translation
 
@@ -690,7 +726,9 @@ blocks there with `data_domain="wdm"` and no division counts:
 ```python
 from enchilada import FixedNoiseBlock, Wheel, transform
 
-wheel = Wheel(observed_data=observed, num_frequency_divisions=32)
+wheel = Wheel(
+    observed_data=observed, output_path="campaign", num_frequency_divisions=32
+)
 wheel.add(
     FixedNoiseBlock("floor", transform(noise, "wdm", num_frequency_divisions=32)),
     data_domain="wdm",
@@ -982,11 +1020,11 @@ CI runs lint, formatting, mypy, the suite behind a 95% coverage gate, artifact
 builds, and an installed-wheel smoke test across Python 3.12/3.13 on Linux and
 macOS, with core-only checks through Python 3.14. A separate Python 3.12 job tests
 the core at its dependency floors (NumPy 2.1.0, SciPy 1.14.1, domania 3.0.0,
-h5py 3.12.1) without lisaorbits; another job resolves the numeric-orbit
-dependency floors (the `mojito` extra is kept only so `enchilada[mojito]`
-installs). Tag pushes matching `v*` run these gates before PyPI Trusted
-Publishing. Manual release dispatches build and validate artifacts without
-publishing, including on tags. See
+h5py 3.12.1, pyarrow 18.0.0, pandas 2.2.3) without lisaorbits; another job
+resolves the numeric-orbit dependency floors (the `mojito` extra is kept only
+so `enchilada[mojito]` installs). Tag pushes matching `v*` run these gates
+before PyPI Trusted Publishing. Manual release dispatches build and validate
+artifacts without publishing, including on tags. See
 [CHANGELOG.md](https://github.com/AaronDJohnson/enchilada/blob/main/CHANGELOG.md) for release notes.
 
 ## Known limitations
@@ -1018,11 +1056,11 @@ oversights:
   0.4 Hz (1.5 times with 128; see the [forge README](forge/README.md)). Choose
   the rows for the narrowest spectral feature such a block must see; white noise
   is exact at any row count.
-- **No restart.** The campaign file records every block's parameters per step,
-  not the blocks' sampler states or the Wheel RNG, so a campaign cannot resume
-  from it and `Wheel(output_path=...)` refuses an existing file. Restarting
-  needs the blocks' sampler states, the Wheel's accepted states and its RNG
-  restored together; enchilada provides none of this yet.
+- **No restart.** The campaign output records every block's parameters per
+  step, not the blocks' sampler states or the Wheel RNG, so a campaign cannot
+  resume from it and `Wheel(output_path=...)` refuses an existing path.
+  Restarting needs the blocks' sampler states, the Wheel's accepted states and
+  its RNG restored together; enchilada provides none of this yet.
 
 ## Scaling
 
@@ -1059,10 +1097,10 @@ transform 88 ms, `Covariance.copy` 118 ms, the translation onto the home grid
 88 ms, the hand-over translation 264 ms). The same noise total is translated
 once for every signal block off the home grid; it is not cached yet.
 
-Chains belong in the campaign file (`output_path`), not in `BlockState`;
-`benchmark_wheel.py --record` measures the cost of recording. Run
+Chains belong in the campaign output (`output_path`), not in `BlockState`. Run
 [the benchmark](benchmarks/benchmark_wheel.py) for a reproducible workload,
-cycle timings, and process peak memory usage (`--rows` sets its home grid). Its
+cycle timings (recording included; `--write-every` sets how often it writes),
+and process peak memory usage (`--rows` sets its home grid). Its
 workload is the fixed signals plus one `FixedNoiseBlock` (`"noise_blocks": 1`
 in its report), all on the time grid the data arrive on, so its timings are
 not comparable with runs from before the noise sum or the home grid: time-grid

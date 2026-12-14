@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 import pytest
 
+from _campaign import fresh_output_path
 from conftest import const_block_state, make_observed, starting_at, white_covariance
 from enchilada import BlockState, Wheel, transform
 
@@ -117,7 +118,7 @@ def test_valid_rfft_signal_preserves_all_allowed_components(observed, num_time_s
         def sample(self, conditional_residual, covariance, current_block_state, *, rng):
             return current_block_state
 
-    wheel = Wheel(observed, num_frequency_divisions=2)
+    wheel = Wheel(observed, num_frequency_divisions=2, output_path=fresh_output_path())
     wheel.add(starting_at(Signal(), observed.block_state(template=signal)))
     wheel.run(1)
     np.testing.assert_allclose(
@@ -233,8 +234,18 @@ def test_rejected_rfft_signal_preserves_estimates_state_and_rng(
             return result
 
     actual, expected = (
-        Wheel(observed, num_frequency_divisions=2, random_seed=8),
-        Wheel(observed, num_frequency_divisions=2, random_seed=8),
+        Wheel(
+            observed,
+            num_frequency_divisions=2,
+            random_seed=8,
+            output_path=fresh_output_path(),
+        ),
+        Wheel(
+            observed,
+            num_frequency_divisions=2,
+            random_seed=8,
+            output_path=fresh_output_path(),
+        ),
     )
     actual_block, expected_block = InvalidOnce(), SignalOnly()
     actual.add(actual_block)
@@ -266,7 +277,12 @@ def test_rejected_rfft_signal_preserves_estimates_state_and_rng(
 def test_noise_only_result_preserves_data_without_signal_arrays(observed, domain):
     if domain == "frequency":
         observed = observed.to_frequency()
-    wheel = Wheel(observed, num_frequency_divisions=8, random_seed=3)
+    wheel = Wheel(
+        observed,
+        num_frequency_divisions=8,
+        random_seed=3,
+        output_path=fresh_output_path(),
+    )
     block = NoiseOnly()
     wheel.add(block)
     wheel.run(2)
@@ -339,7 +355,7 @@ def test_absent_signal_removes_previous_contribution_and_can_return(observed, do
                 return BlockState(parameters={"num_sources": 0})
             return population_start(conditional_residual)
 
-    wheel = Wheel(observed, num_frequency_divisions=8)
+    wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
     wheel.add(NoiseOnly())
     population = Population()
     wheel.add(population)
@@ -405,8 +421,18 @@ def test_rejected_noise_result_preserves_covariance_state_and_rng(observed, fail
             return result
 
     actual, expected = (
-        Wheel(observed, num_frequency_divisions=8, random_seed=8),
-        Wheel(observed, num_frequency_divisions=8, random_seed=8),
+        Wheel(
+            observed,
+            num_frequency_divisions=8,
+            random_seed=8,
+            output_path=fresh_output_path(),
+        ),
+        Wheel(
+            observed,
+            num_frequency_divisions=8,
+            random_seed=8,
+            output_path=fresh_output_path(),
+        ),
     )
     actual_block, expected_block = FailsOnce(), NoiseOnly()
     for wheel, block in ((actual, actual_block), (expected, expected_block)):

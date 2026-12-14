@@ -3,7 +3,7 @@
 Blocks retain fixed model configuration. Wheel owns the current parameters,
 BlockState snapshots, the noise sum, and the sampling random stream. Each block
 draws its own start from its prior in initial_sample, with the RNG Wheel passes
-at registration; the Wheel records every block's parameters to a campaign file
+at registration; the Wheel records every block's parameters in a campaign folder
 and the chains are read back from it with `wheel.l2`. The sine blocks declare
 role = "signal" and the white-noise block role = "noise" (the one noise block),
 so the sines receive its covariance, translated onto their time grid (exact for
@@ -222,16 +222,16 @@ def run_toy_fit(
 ) -> dict[str, tuple[float, float]]:
     """Run the fit; return {name: (posterior_mean, posterior_std)}.
 
-    The Wheel records every block's parameters to `output_path` (an HDF5 file it
-    creates and refuses to overwrite: an existing file raises FileExistsError;
-    None uses a temporary directory removed at return) and the chains are read
-    back from that file: no collection callback is needed.
+    The Wheel records every block's parameters in `output_path` (a new folder
+    it creates: an existing path raises FileExistsError; None uses a temporary
+    directory removed at return) and the chains are read back from it: no
+    collection callback is needed.
     """
     if not 0 <= burn_in < n_cycles:
         raise ValueError("burn_in must be nonnegative and smaller than n_cycles")
     if output_path is None:
         with tempfile.TemporaryDirectory() as directory:
-            return _fit(n_cycles, burn_in, seed, Path(directory) / "toy_fit.h5")
+            return _fit(n_cycles, burn_in, seed, Path(directory) / "toy_fit")
     return _fit(n_cycles, burn_in, seed, Path(output_path))
 
 
@@ -264,14 +264,13 @@ def _fit(
 
         wheel.run(n_cycles, on_cycle_complete=report)
         l2 = wheel.l2
-        assert l2 is not None  # the Wheel was given an output_path
         results = {}
         for name, key in (
             ("slow", "amplitude"),
             ("fast", "amplitude"),
             ("noise", "sigma"),
         ):
-            # Entry 0 is the start; entries 1..n_cycles follow the cycles.
+            # Row 0 is the start; rows 1..n_cycles follow the cycles.
             chain = l2.chain(name, key)[burn_in + 1 :]
             results[name] = (float(chain.mean()), float(chain.std()))
     return results

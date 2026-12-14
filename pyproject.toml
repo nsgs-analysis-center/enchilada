@@ -33,15 +33,19 @@ keywords = [
 dependencies = [
     # domania (the WDM transform) needs numpy>=2.1 and scipy>=1.14.1; scipy is
     # also imported directly by resample.py and orbits.py. The core-minimum CI
-    # lane pins these floors and h5py's below. domania is capped below 4 because
+    # lane pins these floors and those below. domania is capped below 4 because
     # enchilada's WDM arrays are domania 3's folded layout.
     "numpy>=2.1",
     "scipy>=1.14.1",
     "domania>=3.0,<4",
-    # The Wheel writes its campaign output file with h5py. 3.12.1 is lisaorbits'
+    # orbits.py and mojito.py read HDF5 with h5py. 3.12.1 is lisaorbits'
     # own floor and the first non-yanked release with wheels for 3.12 and 3.13;
     # Python 3.14 wheels begin at 3.15.0; the lock resolves a newer release.
     "h5py>=3.12.1",
+    # The Wheel records its campaign as zstd-compressed Arrow IPC streams;
+    # L2Data.table returns a pandas DataFrame.
+    "pyarrow>=18",
+    "pandas>=2.2.3",
 ]
 
 [project.urls]
@@ -109,8 +113,9 @@ warn_unused_ignores = true
 warn_redundant_casts = true
 
 [[tool.mypy.overrides]]
-# scipy and h5py ship no type information; their use here is narrow.
-module = ["scipy.*", "h5py.*"]
+# scipy, h5py, pyarrow and pandas ship no type information; their use here is
+# narrow.
+module = ["scipy.*", "h5py.*", "pyarrow.*", "pandas.*"]
 ignore_missing_imports = true
 
 [tool.coverage.run]

@@ -24,7 +24,7 @@ this folder assumes you have read it.
 3. **Run `wheel.ipynb`.** A `Wheel` on the same window with a WDM home grid of
    `FORGE_ROWS` rows (default 64), the covariance registered as a
    `FixedNoiseBlock` (a block with `role = "noise"`), `ForgeBlock` (which
-   declares `role = "signal"`) registered on its grid, the campaign file the
+   declares `role = "signal"`) registered on its grid, the campaign folder the
    Wheel writes (`output_path`), the posterior read from `wheel.l2` against a
    truth you type in, and a trace plot.
 
@@ -70,7 +70,7 @@ block), a complete state after a rejection too, parameters from which
 `state_from_parameters` alone rebuilds that state (publish through it, as the
 placeholder does), draws from the supplied `rng`, diagnostics on `block.state`
 rather than in the ledger, and a fresh instance per campaign.
-Chains come from the campaign file, as `wheel.ipynb` shows. In
+Chains come from the campaign output, as `wheel.ipynb` shows. In
 the notebooks, change the settings cells and the lines marked `# EDIT` (the
 block's constructor, `TRUTH`); the asserts are the contract and name no
 parameter of the placeholder. Keep `State.num_sample_calls`: `block.ipynb`

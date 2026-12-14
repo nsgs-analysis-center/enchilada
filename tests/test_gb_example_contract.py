@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from _campaign import fresh_output_path
 from conftest import white_covariance
 from enchilada import BlockState, Covariance, FixedNoiseBlock, L1Data, Wheel, transform
 
@@ -156,7 +157,12 @@ def test_gb_frequency_registration_reads_the_home_grid_noise_on_its_frequency_gr
 ):
     data, noise = spectral_context
     observed = data
-    wheel = Wheel(observed, num_frequency_divisions=8, random_seed=0)  # 8 x 8
+    wheel = Wheel(
+        observed,
+        num_frequency_divisions=8,
+        random_seed=0,
+        output_path=fresh_output_path(),
+    )  # 8 x 8
     # Noise registers first: GBBlock.initial_sample needs the covariance.
     wheel.add(FixedNoiseBlock("noise", noise), data_domain="frequency")
     block = make_block(gb_model)

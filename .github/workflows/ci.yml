@@ -96,7 +96,7 @@ jobs:
       - name: Install the core at its dependency floors
         run: |
           uv venv --python 3.12
-          uv pip install --only-binary numpy --only-binary scipy --group dev -e . "numpy==2.1.0" "scipy==1.14.1" "domania==3.0.0" "h5py==3.12.1"
+          uv pip install --only-binary numpy --only-binary scipy --group dev -e . "numpy==2.1.0" "scipy==1.14.1" "domania==3.0.0" "h5py==3.12.1" "pyarrow==18.0.0" "pandas==2.2.3"
       - name: Verify the tested dependency boundary
         run: |
           uv run --no-sync python - <<'PY'

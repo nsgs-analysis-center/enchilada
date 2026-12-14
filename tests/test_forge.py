@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from _campaign import fresh_output_path
 from conftest import (
     MOJITO_DT,
     MOJITO_T0,
@@ -595,7 +596,12 @@ def test_forge_block_recovers_an_injected_amplitude(
         },
     )
     noise = forge_data.analytic_covariance(observed, forge_data.white_psd(level))
-    wheel = Wheel(observed, num_frequency_divisions=HOME_ROWS, random_seed=3)
+    wheel = Wheel(
+        observed,
+        num_frequency_divisions=HOME_ROWS,
+        random_seed=3,
+        output_path=fresh_output_path(),
+    )
     wheel.add(FixedNoiseBlock("noise", noise))
     wheel.add(block, data_domain="frequency")
     chain = []

@@ -9,6 +9,9 @@ block its conditional residual. Run it with:
 See examples/demo.ipynb for the same walkthrough with commentary.
 """
 
+import tempfile
+from pathlib import Path
+
 import numpy as np
 
 from enchilada import L1Data, Wheel
@@ -36,8 +39,13 @@ ucb = EchoBlock(name="ucb")
 mbhb = EchoBlock(name="mbhb")
 
 # The campaign lives on a WDM home grid: 32 rows x 32 columns for 1024 samples.
-# EchoBlock declares role = "signal"; Wheel reads the attribute at add.
-wheel = Wheel(observed, num_frequency_divisions=32, random_seed=0)
+# EchoBlock declares role = "signal"; Wheel reads the attribute at add. The Wheel
+# records every block's parameters in a new folder (a real campaign names a
+# durable one).
+output_path = Path(tempfile.mkdtemp()) / "campaign"
+wheel = Wheel(
+    observed, output_path=output_path, num_frequency_divisions=32, random_seed=0
+)
 wheel.add(ucb)
 wheel.add(mbhb)
 

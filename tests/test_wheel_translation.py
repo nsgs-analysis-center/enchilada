@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 import pytest
 
+from _campaign import fresh_output_path
 from conftest import starting_at, white_covariance
 from enchilada import (
     BlockState,
@@ -116,7 +117,12 @@ def test_mixed_blocks_receive_matching_inputs_and_report_on_the_arrival_grid(
 ):
     data = observations()
     arrival = transform(data, arrival_domain)
-    wheel = Wheel(arrival, num_frequency_divisions=8, random_seed=42)
+    wheel = Wheel(
+        arrival,
+        num_frequency_divisions=8,
+        random_seed=42,
+        output_path=fresh_output_path(),
+    )
     domains = ("time", "frequency", third_domain)
     blocks = {}
     for name, amplitude, domain in zip(
@@ -160,7 +166,7 @@ def test_wdm_noise_publication_is_held_on_the_wdm_grid():
             wdm_data, {name: variances for name in data.channel_names}
         )
     )
-    wheel = Wheel(data, num_frequency_divisions=8)
+    wheel = Wheel(data, num_frequency_divisions=8, output_path=fresh_output_path())
     wheel.add(
         starting_at(PixelNoise(), initial),
         data_domain="wdm",
@@ -199,8 +205,18 @@ def test_failed_translated_result_preserves_accepted_state_and_rng(failure):
             return BlockState(parameters={"amplitude": value})
 
     actual, expected = (
-        Wheel(observations(), num_frequency_divisions=8, random_seed=7),
-        Wheel(observations(), num_frequency_divisions=8, random_seed=7),
+        Wheel(
+            observations(),
+            num_frequency_divisions=8,
+            random_seed=7,
+            output_path=fresh_output_path(),
+        ),
+        Wheel(
+            observations(),
+            num_frequency_divisions=8,
+            random_seed=7,
+            output_path=fresh_output_path(),
+        ),
     )
     for wheel in (actual, expected):
         wheel.add(
@@ -241,7 +257,9 @@ def test_invalid_domain_selection_does_not_register_or_sample():
         def sample(self, conditional_residual, covariance, current_block_state, *, rng):
             raise AssertionError
 
-    wheel = Wheel(observations(), num_frequency_divisions=8)
+    wheel = Wheel(
+        observations(), num_frequency_divisions=8, output_path=fresh_output_path()
+    )
     with pytest.raises(ValueError, match="data_domain|target_domain"):
         wheel.add(NeverCalled(), data_domain="unknown")
     with pytest.raises(ValueError, match="data_domain|wdm"):
@@ -256,7 +274,7 @@ def test_a_start_on_the_wrong_wdm_grid_is_refused(monkeypatch):
     # never sees it. The patch is installed from inside initial_sample because
     # add legitimately uses domania to build the residual first.
     data = observations()
-    wheel = Wheel(data, num_frequency_divisions=8)
+    wheel = Wheel(data, num_frequency_divisions=8, output_path=fresh_output_path())
     # Both grids represent 64 samples, but the selected (Nf, Nt) = (4, 16)
     # requires shape (4, 16), not the (8, 8) coefficients of an (8, 8) grid.
     wrong = BlockState(template={name: np.zeros((8, 8)) for name in data.channel_names})
@@ -289,7 +307,7 @@ def test_a_start_on_the_wrong_wdm_grid_is_refused(monkeypatch):
 @pytest.mark.parametrize("domain", ["time", "frequency"])
 def test_explicit_domain_revalidates_mutated_start_arrays(domain):
     data = observations()
-    wheel = Wheel(data, num_frequency_divisions=8)
+    wheel = Wheel(data, num_frequency_divisions=8, output_path=fresh_output_path())
     start = transform(data, domain).zero_block_state()
     start.template["A"] = start.template["A"].tolist()
     with pytest.raises(TypeError, match="numpy array"):
@@ -325,7 +343,9 @@ def test_covariance_returned_on_another_grid_than_the_block_is_refused():
     start = BlockState(
         covariance=white_covariance(spectrum, 0.5), parameters={"level": 0.5}
     )
-    wheel = Wheel(data, num_frequency_divisions=8, random_seed=3)
+    wheel = Wheel(
+        data, num_frequency_divisions=8, random_seed=3, output_path=fresh_output_path()
+    )
     wheel.add(
         starting_at(TimeNoiseFromFrequency(), start),
         data_domain="frequency",
@@ -380,7 +400,9 @@ def test_covariance_published_on_the_block_grid_is_held_there_in_the_ledger():
             return self._publish(conditional_residual, 1.0 + abs(rng.normal()))
 
     data = observations()
-    wheel = Wheel(data, num_frequency_divisions=8, random_seed=3)
+    wheel = Wheel(
+        data, num_frequency_divisions=8, random_seed=3, output_path=fresh_output_path()
+    )
     wheel.add(FrequencyNoise(), data_domain="frequency")
     wheel.run(2)
     entry = wheel.ledger["frequency_noise"]
@@ -406,7 +428,7 @@ def test_noise_only_start_on_the_block_grid_is_adopted_there(domain):
             reference, {name: variances for name in data.channel_names}
         )
     )
-    wheel = Wheel(data, num_frequency_divisions=8)
+    wheel = Wheel(data, num_frequency_divisions=8, output_path=fresh_output_path())
     wheel.add(
         starting_at(EchoNoise("noise"), start),
         data_domain=domain,
@@ -427,7 +449,7 @@ def test_noise_only_start_on_another_grid_than_the_block_is_refused_at_registrat
     data = observations()
     _, options = block_reference(data, domain)
     start = BlockState(covariance=white_covariance(data, 1.0))  # on the time grid
-    wheel = Wheel(data, num_frequency_divisions=8)
+    wheel = Wheel(data, num_frequency_divisions=8, output_path=fresh_output_path())
     with pytest.raises(ValueError, match="noise.initial_sample covariance is on grid"):
         wheel.add(
             starting_at(EchoNoise("noise"), start),
@@ -441,7 +463,7 @@ def test_noise_only_start_on_another_grid_than_the_block_is_refused_at_registrat
 def test_wheel_refuses_a_covariance_with_reordered_channel_names():
     data = observations()
     reordered = replace(data, channel_names=("E", "A"))
-    wheel = Wheel(data, num_frequency_divisions=8)
+    wheel = Wheel(data, num_frequency_divisions=8, output_path=fresh_output_path())
     with pytest.raises(ValueError, match="channel_names"):
         wheel.add(FixedNoiseBlock("noise", white_covariance(reordered, 1.0)))
     assert len(wheel.ledger) == 0
@@ -452,7 +474,9 @@ def test_start_covariance_with_reordered_channel_names_is_refused_at_registratio
     data = observations()
     reordered = replace(data, channel_names=("E", "A"))
     start = BlockState(covariance=white_covariance(reordered, 1.0))
-    wheel = Wheel(data, num_frequency_divisions=8, random_seed=3)
+    wheel = Wheel(
+        data, num_frequency_divisions=8, random_seed=3, output_path=fresh_output_path()
+    )
     rng_before = wheel._rng.bit_generator.state
     with pytest.raises(ValueError, match="channel_names"):
         wheel.add(starting_at(EchoNoise("noise"), start))
@@ -468,7 +492,7 @@ def test_noise_blocks_on_several_grids_add_on_the_home_grid():
     ones = np.ones(reference.grid.channel_shape)
     floor = Covariance.like(reference, {name: ones for name in data.channel_names})
     excess = Covariance.like(reference, {name: 2 * ones for name in data.channel_names})
-    wheel = Wheel(data, num_frequency_divisions=8)
+    wheel = Wheel(data, num_frequency_divisions=8, output_path=fresh_output_path())
     wheel.add(FixedNoiseBlock("floor", floor), data_domain="wdm", **options)
     wheel.add(FixedNoiseBlock("excess", excess), data_domain="wdm", **options)
     assert wheel.covariance.grid == reference.grid == wheel.home_grid

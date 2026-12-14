@@ -1,12 +1,16 @@
 """A block's published template, covariance, and physical parameters."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
 from enchilada.block_tridiagonal import AnyCovariance
-from enchilada.domains import WDMGrid, check_wdm_coefficients
+from enchilada.domains import Grid, WDMGrid, check_wdm_coefficients
+
+Role = Literal["signal", "noise"]
+ROLES: tuple[Role, ...] = ("signal", "noise")
 
 
 @dataclass(frozen=True, eq=False)
@@ -20,11 +24,12 @@ class BlockState:
 
     `parameters` holds the physical values used to produce the template and
     covariance. Values must support deepcopy: Wheel snapshots them on adoption
-    and before each call. A recording campaign (`Wheel(output_path=...)`) writes
-    `parameters` to its file at registration and after every complete cycle.
-    Values must then be numeric scalars or arrays, keys must be strings that can
-    name an HDF5 dataset, the key set and each key's dtype kind and number of
-    dimensions are fixed at registration, and shapes may change between calls.
+    and before each call. The Wheel records `parameters` in its campaign output
+    (`Wheel(output_path=...)`) at registration and after every complete cycle,
+    so keys must be strings other than "step" and values numeric scalars or
+    arrays (bool, integer, float or complex); the key set and each key's dtype
+    kind and shape are fixed at registration, so a varying array is padded to
+    its largest size (NaN for floats, a mask parameter for integers and bools).
     These are complete snapshots, not incremental changes.
     Sampler continuation state, diagnostics, and resources belong to the block's
     own State object; they are not published to the ledger.
@@ -169,4 +174,52 @@ def check_on_grid(
             template,
             num_time_samples=num_time_samples,
             context_label=context_label,
+        )
+
+
+def _check_role(
+    state: BlockState,
+    role: Role,
+    *,
+    label: str,
+    name: str,
+    how: str = "declares",
+    note: str = "",
+) -> None:
+    """Refuse a state that carries a field its block's role forbids or lacks."""
+    if role == "signal":
+        if state.covariance is not None:
+            raise ValueError(
+                f"{label} returned a covariance but {name!r} {how} role 'signal'{note}"
+            )
+    elif state.template is not None:
+        raise ValueError(
+            f"{label} returned a template but {name!r} {how} role 'noise'{note}"
+        )
+    elif state.covariance is None:
+        raise ValueError(
+            f"{label} must return a covariance because {name!r} {how} role "
+            f"'noise'{note}"
+        )
+
+
+def _check_covariance(
+    covariance: AnyCovariance,
+    channel_names: Sequence[str],
+    grid: Grid,
+    *,
+    label: str,
+    note: str = "",
+) -> None:
+    """Refuse a covariance on other channels or another grid than its block's."""
+    if covariance.channel_names != tuple(channel_names):
+        raise ValueError(
+            f"{label} covariance channel_names {covariance.channel_names} do not "
+            f"match the data's {tuple(channel_names)}{note}"
+        )
+    if covariance.grid != grid:
+        raise ValueError(
+            f"{label} covariance is on grid {covariance.grid} but the block is "
+            f"registered on grid {grid}; publish the covariance on the grid of "
+            f"the data the block received{note}"
         )

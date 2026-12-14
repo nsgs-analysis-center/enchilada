@@ -5,10 +5,9 @@ from enchilada.block import Block
 from enchilada.block_state import BlockState
 from enchilada.block_tridiagonal import AnyCovariance, BlockTridiagonalCovariance
 from enchilada.covariance import Covariance
-from enchilada.data import L1Data
+from enchilada.data import L1Data, L2Data
 from enchilada.domains import Grid, WDMGrid
 from enchilada.fixed_noise import FixedNoiseBlock
-from enchilada.l2 import L2Data
 from enchilada.ledger import Ledger
 from enchilada.mojito import load_mojito_l1
 from enchilada.orbits import NumericOrbit, Orbit

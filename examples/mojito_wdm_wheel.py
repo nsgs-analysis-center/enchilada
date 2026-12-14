@@ -14,6 +14,8 @@ fits the grid.
 
 import os
 import sys
+import tempfile
+from pathlib import Path
 
 import numpy as np
 
@@ -43,11 +45,18 @@ def fit_window(duration_s, *, dt, factor, num_frequency_divisions):
 
 
 def main(
-    path, *, num_frequency_divisions=512, factor=10, duration_s=7 * SECONDS_PER_DAY
+    path,
+    *,
+    num_frequency_divisions=512,
+    factor=10,
+    duration_s=7 * SECONDS_PER_DAY,
+    output_path=None,
 ):
     """Fit a window, load and decimate it, translate to WDM, run one Wheel cycle.
 
-    `factor` must be at least 2 (`decimate` refuses 1).
+    `factor` must be at least 2 (`decimate` refuses 1). The Wheel records the
+    campaign in `output_path`, a new folder; None picks one in a fresh
+    temporary directory.
     """
     # A cheap probe for the file's sampling interval: one minute of one channel.
     probe = load_mojito_l1(path, channels=("A",), duration_s=60.0, orbit=False)
@@ -82,7 +91,14 @@ def main(
         print(f"  {name}: rms {rms:.3e} per WDM coefficient")
     # The Wheel takes the time series and moves it onto the WDM home grid; the
     # echo block asks for that grid.
-    wheel = Wheel(data, num_frequency_divisions=num_frequency_divisions, random_seed=0)
+    if output_path is None:
+        output_path = Path(tempfile.mkdtemp()) / "campaign"
+    wheel = Wheel(
+        data,
+        output_path=output_path,
+        num_frequency_divisions=num_frequency_divisions,
+        random_seed=0,
+    )
     wheel.add(EchoBlock(name="echo"), data_domain="wdm")
     # EchoBlock adds no signal, so its "[echo] ... residual RMS" line repeats the A
     # rms above: the block was served the WDM coefficients.

@@ -5,6 +5,7 @@ import re
 import numpy as np
 import pytest
 
+from _campaign import fresh_output_path
 from conftest import make_observed, white_covariance
 from enchilada import BlockState, Covariance, FixedNoiseBlock, Wheel, transform
 from enchilada.testing import EchoBlock, check_block
@@ -222,7 +223,9 @@ class TestFixedNoiseBlock:
 
     def test_gives_a_campaign_a_known_covariance(self, observed):
         covariance = white_covariance(observed, 7.0)
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(FixedNoiseBlock("floor", covariance))
         np.testing.assert_allclose(wheel.covariance.A, 7.0 / observed.fs)
         wheel.add(EchoBlock("echo"))
@@ -232,7 +235,9 @@ class TestFixedNoiseBlock:
         assert wheel.ledger["floor"].template is None
 
     def test_must_be_registered_on_its_covariance_grid(self, observed):
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         spectral = white_covariance(observed.to_frequency(), 1.0)
         with pytest.raises(
             ValueError, match="floor.initial_sample covariance is on grid"
@@ -249,7 +254,9 @@ class TestFixedNoiseBlock:
 class TestEchoBlock:
     def test_keeps_sampling_counter_in_local_state(self, observed):
         echo = EchoBlock(name="echo")
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(echo)
         wheel.run(3)
         assert echo.state.num_sample_calls == 3
@@ -260,7 +267,9 @@ class TestEchoBlock:
         assert echo.state.metadata == {}
 
     def test_contributes_a_zero_signal(self, observed):
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(EchoBlock(name="echo"))
         wheel.run(1)
         for ch in observed.channel_names:

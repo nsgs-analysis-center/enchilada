@@ -46,17 +46,16 @@ noise = Covariance.like(r, {"A": np.ones(8)})
 assert_type(noise.copy(), Covariance)
 assert_type(transform(noise, "wdm", num_frequency_divisions=2), Covariance)
 assert_type(transform(BlockState(), "time"), BlockState)
-recorded = Wheel(r, num_frequency_divisions=2, output_path="campaign.h5")
+recorded = Wheel(r, num_frequency_divisions=2, output_path="campaign")
 live = recorded.l2
-assert live is not None
 assert_type(live.num_steps, int)
 assert_type(live.block_names, tuple[str, ...])
 assert_type(live.home_grid, Grid)
-with L2Data.open("campaign.h5", observed_data=r) as reader:
-    assert_type(reader.parameters("noise"), dict[str, Any])
-    assert_type(reader.chain("noise", "x"), np.ndarray)
+reader = L2Data.open("campaign", observed_data=r)
+assert_type(reader.parameters("noise"), dict[str, Any])
+assert_type(reader.chain("noise", "x"), np.ndarray)
 recorded.close()
-wheel = Wheel(r, num_frequency_divisions=2)
+wheel = Wheel(r, num_frequency_divisions=2, output_path="other")
 wheel.add(FixedNoiseBlock("noise", noise))
 wheel.add(EchoBlock("wdm"), data_domain="wdm", num_time_divisions=2)
 wheel.add(EchoBlock("plain"))
@@ -327,6 +326,7 @@ def test_frozen_dataclass_can_explicitly_inherit_block():
 
     import numpy as np
 
+    from _campaign import fresh_output_path
     from enchilada import Block, BlockState, L1Data, Wheel
 
     @dataclass(frozen=True)
@@ -352,7 +352,9 @@ def test_frozen_dataclass_can_explicitly_inherit_block():
         tdi_generation="2.0",
         physical_observable="strain",
     )
-    wheel = Wheel(observations, num_frequency_divisions=2)
+    wheel = Wheel(
+        observations, num_frequency_divisions=2, output_path=fresh_output_path()
+    )
     wheel.add(block)
     wheel.run(1)
     assert wheel.ledger["explicit"].parameters == {"value": 1}

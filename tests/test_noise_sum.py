@@ -8,6 +8,7 @@ import pytest
 
 import enchilada
 import enchilada.wheel
+from _campaign import fresh_output_path
 from conftest import const_block_state, white_covariance
 from enchilada import BlockState, Covariance, FixedNoiseBlock, Wheel, transform
 from enchilada.testing import EchoBlock
@@ -194,7 +195,9 @@ class TestRoles:
         class RoleLess(ConstSignal):
             role = None
 
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         with pytest.raises(TypeError, match="block 'a' declares no role"):
             wheel.add(RoleLess("a", 1.0))
         typo = ConstSignal("b", 1.0)
@@ -207,7 +210,9 @@ class TestRoles:
         assert wheel._registered == {}
 
     def test_roles_are_recorded_per_block(self, observed):
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(WhiteNoise("noise", 1.0, {}))
         wheel.add(ConstSignal("signal", 1.0))
         assert {n: r.role for n, r in wheel._registered.items()} == {
@@ -261,7 +266,12 @@ class TestRoles:
     def _check_refusal(
         observed, method, *, declared, with_template, with_covariance, message
     ):
-        wheel = Wheel(observed, num_frequency_divisions=8, random_seed=3)
+        wheel = Wheel(
+            observed,
+            num_frequency_divisions=8,
+            random_seed=3,
+            output_path=fresh_output_path(),
+        )
         block = offender(
             declared,
             method,
@@ -302,7 +312,12 @@ class TestRoles:
                     covariance=published, parameters={"level": self.level}
                 )
 
-        wheel = Wheel(observed, num_frequency_divisions=8, random_seed=3)
+        wheel = Wheel(
+            observed,
+            num_frequency_divisions=8,
+            random_seed=3,
+            output_path=fresh_output_path(),
+        )
         # The only noise block, so no Covariance.__add__ in the sum revalidates it:
         # the refusal can only come from the copy Wheel takes at adoption.
         wheel.add(Smuggler("smuggler", 1.0, {}))
@@ -323,7 +338,9 @@ class TestNoiseSum:
         self, observed
     ):
         seen = {}
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         assert wheel.covariance is None
         wheel.add(RecordingSignal("signal", 0.5, seen))
         wheel.run(1)
@@ -334,7 +351,9 @@ class TestNoiseSum:
         self, observed
     ):
         seen = {}
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(WhiteNoise("instrument", 1.0, seen))
         wheel.add(WhiteNoise("confusion", 2.0, seen))
         assert seen["instrument"] == [None]  # alone at registration
@@ -350,7 +369,9 @@ class TestNoiseSum:
 
     def test_a_signal_block_receives_the_sum_over_every_noise_block(self, observed):
         seen = {}
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(RecordingSignal("early", 0.5, seen))
         wheel.add(WhiteNoise("instrument", 1.0, seen))
         wheel.add(WhiteNoise("confusion", 2.0, seen))
@@ -365,7 +386,9 @@ class TestNoiseSum:
 
     def test_three_noise_blocks_each_receive_the_sum_of_the_other_two(self, observed):
         seen = {}
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         for name, level in (("a", 1.0), ("b", 2.0), ("c", 4.0)):
             wheel.add(WhiteNoise(name, level, seen))
         np.testing.assert_allclose(seen["c"][0], 3.0)
@@ -383,7 +406,9 @@ class TestNoiseSum:
                 self.level += 1.0
                 return self.initial_sample(conditional_residual, covariance, rng=rng)
 
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(Growing("growing", 1.0, {}))
         wheel.add(FixedNoiseBlock("fixed", white_covariance(observed, 10.0)))
         np.testing.assert_allclose(wheel.covariance.A, home_level(observed, 11.0))
@@ -395,7 +420,9 @@ class TestNoiseSum:
         np.testing.assert_array_equal(wheel.ledger["fixed"].covariance.A, 10.0)
 
     def test_noise_blocks_contribute_no_signal(self, observed):
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(WhiteNoise("a", 1.0, {}))
         wheel.add(WhiteNoise("b", 2.0, {}))
         wheel.run(2)
@@ -425,7 +452,9 @@ class TestNoiseSum:
                     conditional_residual, covariance, current_block_state, rng=rng
                 )
 
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(WhiteNoise("a", 1.0, {}))
         wheel.add(WhiteNoise("b", 2.0, {}))
         wheel.add(Mutates("signal", 0.5))
@@ -441,7 +470,9 @@ class TestNoiseSum:
         assert not wheel.covariance.blocks.flags.writeable
 
     def test_the_sum_describes_the_observations(self, observed):
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(WhiteNoise("a", 1.0, {}))
         wheel.add(WhiteNoise("b", 2.0, {}))
         wheel.covariance.check_compatible(
@@ -466,7 +497,9 @@ class TestNoiseSum:
                 )
 
         seen = {}
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(WhiteNoise("a", 2.0, seen))
         wheel.add(Corrupting("b", 3.0, seen))
         wheel.run(1)
@@ -499,7 +532,9 @@ class TestNoiseSum:
                 return const_block_state(conditional_residual, 0.5)
 
         seen = {}
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         wheel.add(Rising("a", 2.0, seen))
         wheel.add(TurnsSignal("b", 1.0, seen))
         with pytest.raises(
@@ -528,15 +563,21 @@ class TestRemovedApi:
     def test_initial_covariance_is_gone(self, observed):
         covariance = white_covariance(observed, 1.0)
         with pytest.raises(TypeError, match="initial_covariance"):
-            Wheel(observed, initial_covariance=covariance)
+            Wheel(
+                observed, initial_covariance=covariance, output_path=fresh_output_path()
+            )
         with pytest.raises(TypeError, match="positional"):
-            Wheel(observed, covariance)
-        wheel = Wheel(observed, num_frequency_divisions=8)
+            Wheel(observed, covariance, output_path=fresh_output_path())
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         assert not hasattr(wheel, "_covariance")
         assert not hasattr(wheel, "_noise_owner_block_name")
 
     def test_the_role_keyword_and_the_one_grid_rule_are_gone(self, observed):
-        wheel = Wheel(observed, num_frequency_divisions=8)
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         with pytest.raises(TypeError, match="role"):
             wheel.add(EchoBlock("e"), **{"role": "signal"})  # the keyword is gone
         assert not hasattr(wheel, "_covariance_grid")

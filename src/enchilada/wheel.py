@@ -1,6 +1,5 @@
 """Orchestrator-owned data, accepted physical estimates, and the two sums."""
 
-import contextlib
 import os
 from collections.abc import Callable
 from copy import deepcopy
@@ -9,17 +8,22 @@ from typing import Self
 
 import numpy as np
 
+from enchilada._l2_format import _Encoded, _Recorder
 from enchilada._sum_tree import NoiseSum, Signal, SignalSum
 from enchilada._transforms import transform_channels
 from enchilada.block import ROLES as ROLES
-from enchilada.block import Block, _check_covariance, _check_role
+from enchilada.block import Block
 from enchilada.block import Role as Role
-from enchilada.block_state import BlockState, check_on_grid
+from enchilada.block_state import (
+    BlockState,
+    _check_covariance,
+    _check_role,
+    check_on_grid,
+)
 from enchilada.block_tridiagonal import AnyCovariance
 from enchilada.covariance import Covariance
-from enchilada.data import L1Data
+from enchilada.data import L1Data, L2Data
 from enchilada.domains import Grid
-from enchilada.l2 import L2Data, _Encoded, _Recorder
 from enchilada.ledger import Ledger
 from enchilada.translation import _data_on_grid, _state_on_grid, _target_grid, transform
 
@@ -88,18 +92,20 @@ class Wheel:
 
     A state is adopted with the RNG only if every check passes, so a failed
     `add` or update changes nothing (earlier updates in the cycle stay). Blocks
-    own their sampler state, which Wheel neither copies nor rolls back. With
-    `output_path` the campaign is recorded (README, "Campaign output").
+    own their sampler state, which Wheel neither copies nor rolls back. Every
+    block's parameters are recorded at `output_path` (README, "Campaign
+    output").
     """
 
     def __init__(
         self,
         observed_data: L1Data,
         *,
+        output_path: str | os.PathLike[str],
         num_frequency_divisions: int | None = None,
         num_time_divisions: int | None = None,
         random_seed: int | None = None,
-        output_path: str | os.PathLike[str] | None = None,
+        write_every: int = 1,
     ) -> None:
         """Start a campaign on a WDM home grid.
 
@@ -110,10 +116,13 @@ class Wheel:
                 num_time_divisions is required.
             num_time_divisions: Column count of the home grid; the missing
                 count follows from the sample count.
+            output_path: A new folder to record the campaign in (an existing
+                path raises FileExistsError); `l2` reads it.
             random_seed: Seed for the campaign's NumPy generator; None for a
                 nondeterministic start.
-            output_path: A new HDF5 file to record the campaign in (an
-                existing file raises FileExistsError); None records nothing.
+            write_every: Write the recorded rows every this many complete
+                cycles (and at the end of each `run` and at `close`); a crash
+                loses the rows not yet written.
 
         The campaign has no covariance until a noise block publishes one; a
         known noise model is a FixedNoiseBlock.
@@ -154,18 +163,10 @@ class Wheel:
         self._signal_sum = SignalSum()
         self._noise_sum = NoiseSum()
         self._rng = np.random.default_rng(random_seed)
-        self._recorder: _Recorder | None = None
-        self._l2: L2Data | None = None
-        if output_path is not None:
-            recorder = _Recorder.create(output_path, arrival, home_grid=home.grid)
-            try:
-                self._l2 = L2Data(recorder.file, observed_data=arrival, owns_file=False)
-            except BaseException:
-                recorder.close()
-                with contextlib.suppress(OSError):
-                    os.remove(output_path)
-                raise
-            self._recorder = recorder
+        self._recorder = _Recorder.create(
+            output_path, arrival, home_grid=home.grid, write_every=write_every
+        )
+        self._l2 = L2Data(output_path, observed_data=arrival)
 
     @staticmethod
     def _copy_data(data_to_copy: L1Data) -> L1Data:
@@ -205,14 +206,13 @@ class Wheel:
         return self._ledger
 
     @property
-    def l2(self) -> L2Data | None:
-        """The live view of the campaign file, or None when no output_path was given."""
+    def l2(self) -> L2Data:
+        """The live view of the campaign output: every step written so far."""
         return self._l2
 
     def close(self) -> None:
-        """Close the campaign file; afterwards `add` and `run` raise ValueError."""
-        if self._recorder is not None:
-            self._recorder.close()
+        """Write what waits and close the output; then `add` and `run` raise."""
+        self._recorder.close()
 
     def __enter__(self) -> Self:
         return self
@@ -221,8 +221,7 @@ class Wheel:
         self.close()
 
     def _require_recordable(self) -> None:
-        if self._recorder is not None:
-            self._recorder.check_appendable(len(self._registered))
+        self._recorder.check_appendable(len(self._registered))
 
     def _on_grid(self, home_data: L1Data, grid: Grid) -> L1Data:
         """Home-grid data on `grid`: an independent copy or one exact transform."""
@@ -267,10 +266,7 @@ class Wheel:
             conditional_residual=conditional_residual, covariance=covariance, rng=rng
         )
         encoded = self._adopt(name, returned, "initial_sample", rng, entry)
-        if self._recorder is not None and encoded is not None:
-            self._recorder.add_block(
-                name, role=role, index=entry.index, grid=grid, encoded=encoded
-            )
+        self._recorder.add_block(name, role=role, grid=grid, encoded=encoded)
 
     def _block_grid(
         self,
@@ -298,8 +294,6 @@ class Wheel:
         name = getattr(block, "name", None)
         if not isinstance(name, str) or not name:
             raise ValueError(f"block name must be a non-empty string, got {name!r}")
-        if self._recorder is not None:
-            self._recorder.check_block_name(name)
         if name in self._ledger:
             raise ValueError(f"block name {name!r} already registered")
         for method in ("sample", "initial_sample", "state_from_parameters"):
@@ -359,8 +353,9 @@ class Wheel:
                 ledger and the RNG; run(0) does nothing (a closed recording
                 still refuses).
             on_cycle_complete: Called as (cycle_index, wheel) after each
-                complete cycle, once it is committed and recorded. Indices
-                start at zero on every call.
+                complete cycle, once it is committed. Indices start at zero on
+                every call. `wheel.l2` shows the cycle once it is written (see
+                `write_every`).
         """
         if (
             not isinstance(num_cycles, (int, np.integer))
@@ -371,36 +366,39 @@ class Wheel:
                 f"num_cycles must be a non-negative integer, got {num_cycles!r}"
             )
         self._require_recordable()
-        for cycle_index in range(num_cycles):
-            self._require_recordable()
-            # A partial cycle records nothing: entries wait for the whole cycle.
-            pending: dict[str, _Encoded] = {}
-            for name, entry in self._registered.items():
-                if entry.fixed:
-                    if self._recorder is not None:
-                        parameters = self._ledger._states_by_block_name[name].parameters
-                        pending[name] = self._recorder.encode(
-                            name, "initial_sample", parameters, registering=False
-                        )
-                    continue
-                conditional_residual, covariance = self._block_inputs(name, entry)
-                current_block_state = _state_on_grid(
-                    self._ledger[name], entry.grid, reference_data=self._home_data
+        try:
+            for cycle_index in range(num_cycles):
+                self._cycle()
+                if on_cycle_complete is not None:
+                    on_cycle_complete(cycle_index, self)
+        finally:
+            self._recorder.write()
+
+    def _cycle(self) -> None:
+        """Update every block once, then record the cycle."""
+        self._require_recordable()
+        # A partial cycle records nothing: entries wait for the whole cycle.
+        pending: dict[str, _Encoded] = {}
+        for name, entry in self._registered.items():
+            if entry.fixed:
+                parameters = self._ledger._states_by_block_name[name].parameters
+                pending[name] = self._recorder.encode(
+                    name, "initial_sample", parameters, registering=False
                 )
-                rng = deepcopy(self._rng)
-                returned = entry.block.sample(
-                    conditional_residual=conditional_residual,
-                    covariance=covariance,
-                    current_block_state=current_block_state,
-                    rng=rng,
-                )
-                encoded = self._adopt(name, returned, "sample", rng, entry)
-                if encoded is not None:
-                    pending[name] = encoded
-            if self._recorder is not None:
-                self._recorder.append_step(pending)
-            if on_cycle_complete is not None:
-                on_cycle_complete(cycle_index, self)
+                continue
+            conditional_residual, covariance = self._block_inputs(name, entry)
+            current_block_state = _state_on_grid(
+                self._ledger[name], entry.grid, reference_data=self._home_data
+            )
+            rng = deepcopy(self._rng)
+            returned = entry.block.sample(
+                conditional_residual=conditional_residual,
+                covariance=covariance,
+                current_block_state=current_block_state,
+                rng=rng,
+            )
+            pending[name] = self._adopt(name, returned, "sample", rng, entry)
+        self._recorder.append_step(pending)
 
     def _form_residual(self, signal_sum: Signal) -> L1Data:
         """Subtract an aggregate signal from the home-grid observations."""
@@ -456,15 +454,15 @@ class Wheel:
         method: str,
         rng: np.random.Generator,
         entry: _Registered,
-    ) -> _Encoded | None:
+    ) -> _Encoded:
         """Check a block's returned state, then commit it together with `rng`.
 
         Nothing changes unless every check passes. A template must be finite
         and on the block's grid, the fields must suit the role, and a
         covariance must be on the block's grid and translate onto the home
         grid. The template is stored on the home grid; the ledger keeps a
-        covariance as published. Returns the parameters encoded for the file
-        (None when not recording), which the caller writes after the commit.
+        covariance as published. Returns the parameters encoded for the
+        output, which the caller records after the commit.
         """
         label = f"{name}.{method}"
         if not isinstance(returned, BlockState):
@@ -515,17 +513,15 @@ class Wheel:
             signal = _signal_on(signal, entry.grid, home.grid)
             state = replace(state, template=signal)
         registering = name not in self._registered
-        encoded = None
-        if self._recorder is not None:
-            encoded = self._recorder.encode(
-                name, method, state.parameters, registering=registering
-            )
+        encoded = self._recorder.encode(
+            name, method, state.parameters, registering=registering
+        )
         signal_sum = self._signal_sum.with_signal(entry.index, signal)
         residual = self._form_residual(signal_sum.total)
         # The block may keep `rng`; the campaign continues from a copy.
         next_rng = deepcopy(rng)
-        # Every check passed: commit. A file write after this that fails
-        # leaves memory one record ahead and latches the recorder.
+        # Every check passed: commit. A failed write after this leaves memory
+        # ahead of the output and latches the recorder.
         self._ledger._states_by_block_name = {
             **self._ledger._states_by_block_name,
             name: state,

@@ -159,8 +159,8 @@ class ForgeBlock:
         # (the placeholder's lives in _basis). initial_sample and sample publish
         # through this method and check_block and L2Data rebuild with it, so it
         # reads only the parameters, the block's fields and the grid: never
-        # channel values, an rng or self.state. Parameters read back from a
-        # campaign file arrive as numpy scalars.
+        # channel values, an rng or self.state. Parameters read back from the
+        # campaign output arrive as numpy scalars.
         self._check_residual(reference_data)
         amplitude = float(parameters["amplitude"])
         basis = self._basis(reference_data)

@@ -8,11 +8,11 @@ republishes its covariance every cycle and is revalidated by Wheel each time, so
 timings are not comparable with runs from before the noise sum or the home grid.
 The campaign lives on a WDM home grid of --rows rows; every block here works on
 the time grid the data arrive on, so each cycle pays the data transforms and the
-covariance translation between that grid and the home grid. `--record` measures
-the same workload while the Wheel records every cycle to a temporary campaign
-file: each signal block publishes one parameter (`level`), so every cycle writes
-one value per signal block plus the file's bookkeeping and flush (the noise
-block publishes none).
+covariance translation between that grid and the home grid. The Wheel records
+the campaign in a temporary folder, and the timings include it: every cycle
+adds a row to each block's stream, a step and, for a signal block, its one
+parameter (`level`; the noise block publishes none). `--write-every` sets how
+many cycles the Wheel buffers between writes (default 1, a write per cycle).
 """
 
 import argparse
@@ -52,7 +52,7 @@ class FixedSignal:
         return current_block_state
 
 
-def measure(num_blocks, num_samples, num_rows, num_cycles, repeats, *, record=False):
+def measure(num_blocks, num_samples, num_rows, num_cycles, repeats, *, write_every=1):
     observed = L1Data(
         channel_data={name: np.ones(num_samples) for name in ("A", "E", "T")},
         channel_names=("A", "E", "T"),
@@ -64,12 +64,12 @@ def measure(num_blocks, num_samples, num_rows, num_cycles, repeats, *, record=Fa
         observed, {name: np.ones(num_samples) for name in observed.channel_names}
     )
     with tempfile.TemporaryDirectory() as directory:
-        output_path = Path(directory) / "benchmark.h5" if record else None
         with Wheel(
             observed,
+            output_path=Path(directory) / "benchmark",
             num_frequency_divisions=num_rows,
             random_seed=0,
-            output_path=output_path,
+            write_every=write_every,
         ) as wheel:
             # The noise goes first so every signal block sees the covariance from
             # registration onward, as before.
@@ -89,7 +89,7 @@ def measure(num_blocks, num_samples, num_rows, num_cycles, repeats, *, record=Fa
         "samples_per_channel": num_samples,
         "rows": num_rows,
         "channels": 3,
-        "recorded": record,
+        "write_every": write_every,
         "median_seconds_per_cycle": statistics.median(elapsed),
         "peak_rss_platform_units": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
     }
@@ -109,7 +109,10 @@ if __name__ == "__main__":
     parser.add_argument("--cycles", type=int, default=3)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument(
-        "--record", action="store_true", help="write the campaign file too"
+        "--write-every",
+        type=int,
+        default=1,
+        help="cycles the Wheel buffers between writes of the campaign output",
     )
     arguments = parser.parse_args()
     if not (
@@ -131,7 +134,7 @@ if __name__ == "__main__":
                     arguments.rows,
                     arguments.cycles,
                     arguments.repeats,
-                    record=arguments.record,
+                    write_every=arguments.write_every,
                 )
             ),
             flush=True,

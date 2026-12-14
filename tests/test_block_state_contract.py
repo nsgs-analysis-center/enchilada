@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from _campaign import fresh_output_path
 from enchilada import BlockState, Wheel
 
 
@@ -43,7 +44,12 @@ def test_block_local_state_survives_calls_without_entering_the_ledger(observed):
             )
 
     block = StatefulSignal()
-    wheel = Wheel(observed, num_frequency_divisions=8, random_seed=42)
+    wheel = Wheel(
+        observed,
+        num_frequency_divisions=8,
+        random_seed=42,
+        output_path=fresh_output_path(),
+    )
     wheel.add(block)
     wheel.run(2)
 

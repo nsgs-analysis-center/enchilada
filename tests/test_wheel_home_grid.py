@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 import enchilada.wheel
+from _campaign import fresh_output_path
 from conftest import white_covariance
 from enchilada import (
     Block,
@@ -174,7 +175,7 @@ class TestConstruction:
     def test_time_or_frequency_observations_need_a_division_count(self, observed):
         for data in (observed, observed.to_frequency()):
             with pytest.raises(ValueError) as info:
-                Wheel(data)
+                Wheel(data, output_path=fresh_output_path())
             message = str(info.value)
             assert "num_frequency_divisions" in message
             assert "num_time_divisions" in message
@@ -184,27 +185,57 @@ class TestConstruction:
         expected = Grid(
             "wdm", 64, 0.5, WDMGrid(num_frequency_divisions=8, num_time_divisions=8)
         )
-        assert Wheel(observed, num_frequency_divisions=8).home_grid == expected
-        assert Wheel(observed, num_time_divisions=8).home_grid == expected
-        both = Wheel(observed, num_frequency_divisions=8, num_time_divisions=8)
+        assert (
+            Wheel(
+                observed, num_frequency_divisions=8, output_path=fresh_output_path()
+            ).home_grid
+            == expected
+        )
+        assert (
+            Wheel(
+                observed, num_time_divisions=8, output_path=fresh_output_path()
+            ).home_grid
+            == expected
+        )
+        both = Wheel(
+            observed,
+            num_frequency_divisions=8,
+            num_time_divisions=8,
+            output_path=fresh_output_path(),
+        )
         assert both.home_grid == expected
-        by_columns = Wheel(observed.to_frequency(), num_time_divisions=16)
+        by_columns = Wheel(
+            observed.to_frequency(),
+            num_time_divisions=16,
+            output_path=fresh_output_path(),
+        )
         assert by_columns.home_grid.wdm_grid.num_frequency_divisions == 4
         with pytest.raises(ValueError, match="product"):
-            Wheel(observed, num_frequency_divisions=8, num_time_divisions=4)
+            Wheel(
+                observed,
+                num_frequency_divisions=8,
+                num_time_divisions=4,
+                output_path=fresh_output_path(),
+            )
         with pytest.raises(ValueError, match="positive even"):
-            Wheel(observed, num_frequency_divisions=3)
+            Wheel(observed, num_frequency_divisions=3, output_path=fresh_output_path())
         with pytest.raises(ValueError, match="divide"):
-            Wheel(observed, num_frequency_divisions=6)
+            Wheel(observed, num_frequency_divisions=6, output_path=fresh_output_path())
 
     def test_wdm_observations_are_refused(self, observed):
         with pytest.raises(ValueError, match="pass the time series"):
-            Wheel(home_of(observed), num_frequency_divisions=NF)
+            Wheel(
+                home_of(observed),
+                num_frequency_divisions=NF,
+                output_path=fresh_output_path(),
+            )
 
     def test_the_old_signatures_stay_refused(self, observed):
         with pytest.raises(TypeError, match="positional"):
-            Wheel(observed, 8)
-        wheel = Wheel(observed, num_frequency_divisions=8)
+            Wheel(observed, 8, output_path=fresh_output_path())
+        wheel = Wheel(
+            observed, num_frequency_divisions=8, output_path=fresh_output_path()
+        )
         assert not hasattr(wheel, "_covariance_grid")
         assert not hasattr(wheel, "_observed_data")
         with pytest.raises(TypeError, match="role"):
@@ -213,7 +244,7 @@ class TestConstruction:
     @pytest.mark.parametrize("domain", ["time", "frequency"])
     def test_public_views_come_back_on_the_arrival_grid(self, observed, domain):
         data = observed if domain == "time" else observed.to_frequency()
-        wheel = Wheel(data, num_frequency_divisions=NF)
+        wheel = Wheel(data, num_frequency_divisions=NF, output_path=fresh_output_path())
         assert wheel.observed_data.grid == data.grid
         np.testing.assert_array_equal(
             wheel.observed_data.channel_data["A"], data.channel_data["A"]
@@ -231,7 +262,12 @@ class TestConstruction:
 
 class TestMixedGridCampaign:
     def campaign(self, observed):
-        wheel = Wheel(observed, num_frequency_divisions=NF, random_seed=1)
+        wheel = Wheel(
+            observed,
+            num_frequency_divisions=NF,
+            random_seed=1,
+            output_path=fresh_output_path(),
+        )
         wheel.add(FixedNoiseBlock("floor", white_covariance(observed, 1.0)))
         blocks = {
             "time": LevelSignal("time", 1.0),
@@ -315,7 +351,9 @@ class TestNoiseSum:
     def test_a_signal_block_off_the_home_grid_receives_exactly_the_translated_sum(
         self, observed
     ):
-        wheel = Wheel(observed, num_frequency_divisions=NF)
+        wheel = Wheel(
+            observed, num_frequency_divisions=NF, output_path=fresh_output_path()
+        )
         wheel.add(WhiteNoise("white", 1.0))
         wheel.add(ColouredNoise("coloured", 2.0), data_domain="frequency")
         spectral, coarse = LevelSignal("spectral", 1.0), LevelSignal("coarse", 1.0)
@@ -336,7 +374,9 @@ class TestNoiseSum:
     def test_a_noise_block_receives_the_others_translated_and_its_own_as_published(
         self, observed
     ):
-        wheel = Wheel(observed, num_frequency_divisions=NF)
+        wheel = Wheel(
+            observed, num_frequency_divisions=NF, output_path=fresh_output_path()
+        )
         white = WhiteNoise("white", 1.0)
         coloured = ColouredNoise("coloured", 2.0)
         wheel.add(white)
@@ -368,7 +408,9 @@ class TestNoiseSum:
     def test_the_ledger_keeps_the_native_publication_and_the_sum_lives_at_home(
         self, observed
     ):
-        wheel = Wheel(observed, num_frequency_divisions=NF)
+        wheel = Wheel(
+            observed, num_frequency_divisions=NF, output_path=fresh_output_path()
+        )
         wheel.add(WhiteNoise("white", 1.0))
         coloured = ColouredNoise("coloured", 2.0)
         wheel.add(coloured, data_domain="frequency")
@@ -398,7 +440,9 @@ class TestNoiseSum:
                     conditional_residual, covariance, current_block_state, rng=rng
                 )
 
-        wheel = Wheel(observed, num_frequency_divisions=NF)
+        wheel = Wheel(
+            observed, num_frequency_divisions=NF, output_path=fresh_output_path()
+        )
         wheel.add(Growing("growing", 1.0), data_domain="frequency")
         wheel.add(FixedNoiseBlock("fixed", white_covariance(observed, 10.0)))
         per_cell = 1.0 / observed.fs
@@ -414,7 +458,9 @@ class TestNoiseSum:
 
     def test_home_grid_blocks_are_bit_exact(self, observed):
         cells = home_of(observed)
-        wheel = Wheel(observed, num_frequency_divisions=NF)
+        wheel = Wheel(
+            observed, num_frequency_divisions=NF, output_path=fresh_output_path()
+        )
         noise, signal = WhiteNoise("noise", 1.0), LevelSignal("signal", 1.0)
         wheel.add(noise, data_domain="wdm")
         wheel.add(signal, data_domain="wdm")
@@ -438,7 +484,9 @@ class TestNoiseSum:
         self, observed
     ):
         coarse = transform(observed, "wdm", num_frequency_divisions=4)
-        wheel = Wheel(observed, num_frequency_divisions=NF)
+        wheel = Wheel(
+            observed, num_frequency_divisions=NF, output_path=fresh_output_path()
+        )
         wheel.add(
             FixedNoiseBlock("floor", white_covariance(coarse, 2.0)),
             data_domain="wdm",
@@ -492,7 +540,9 @@ class TestHomeGridHandOver:
                 )
 
         cells = home_of(observed)
-        wheel = Wheel(observed, num_frequency_divisions=NF)
+        wheel = Wheel(
+            observed, num_frequency_divisions=NF, output_path=fresh_output_path()
+        )
         first, second = WhiteNoise("first", 1.0), Corrupting("second", 3.0)
         wheel.add(first, data_domain="wdm")
         first_published = wheel.ledger["first"].covariance.blocks.copy()
@@ -518,7 +568,12 @@ class TestHomeGridHandOver:
                 values[...] = 999.0
                 raise RuntimeError("scribbled on its residual, then failed")
 
-        wheel = Wheel(observed, num_frequency_divisions=NF, random_seed=3)
+        wheel = Wheel(
+            observed,
+            num_frequency_divisions=NF,
+            random_seed=3,
+            output_path=fresh_output_path(),
+        )
         wheel.add(FixedNoiseBlock("floor", white_covariance(observed, 1.0)))
         wheel.add(LevelSignal("time", 1.0))
         before = snapshot(wheel)
@@ -550,7 +605,12 @@ class TestHomeGridHandOver:
                 + ".*finite",
             )
 
-        wheel = Wheel(observed, num_frequency_divisions=NF, random_seed=3)
+        wheel = Wheel(
+            observed,
+            num_frequency_divisions=NF,
+            random_seed=3,
+            output_path=fresh_output_path(),
+        )
         early = LevelSignal("early", 1.0)
         wheel.add(early, data_domain="frequency")  # before any noise: receives None
         wheel.add(FixedNoiseBlock("floor", huge), data_domain="wdm")
@@ -569,7 +629,9 @@ class TestHomeGridHandOver:
 
 class TestDeclaredRoles:
     def test_the_role_is_read_once_at_add(self, observed):
-        wheel = Wheel(observed, num_frequency_divisions=NF)
+        wheel = Wheel(
+            observed, num_frequency_divisions=NF, output_path=fresh_output_path()
+        )
         block = LevelSignal("turncoat", 1.0)
         wheel.add(block)
         block.role = "noise"
@@ -608,7 +670,12 @@ class TestDeclaredRoles:
         class NoSample:
             name = "nosample"
 
-        wheel = Wheel(observed, num_frequency_divisions=NF, random_seed=3)
+        wheel = Wheel(
+            observed,
+            num_frequency_divisions=NF,
+            random_seed=3,
+            output_path=fresh_output_path(),
+        )
         wheel.add(FixedNoiseBlock("floor", white_covariance(observed, 1.0)))
         before = snapshot(wheel)
         for block in (NoRole(), NoneRole()):
@@ -631,7 +698,12 @@ class TestDeclaredRoles:
     def test_an_invalid_role_is_refused_with_its_value(self, observed, declared):
         block = LevelSignal("typo", 1.0)
         block.role = declared
-        wheel = Wheel(observed, num_frequency_divisions=NF, random_seed=3)
+        wheel = Wheel(
+            observed,
+            num_frequency_divisions=NF,
+            random_seed=3,
+            output_path=fresh_output_path(),
+        )
         before = snapshot(wheel)
         with pytest.raises(
             ValueError,
@@ -701,7 +773,12 @@ class TestRefusals:
             ):
                 return self._publish(conditional_residual, self.offend_in == "sample")
 
-        wheel = Wheel(observed, num_frequency_divisions=NF, random_seed=3)
+        wheel = Wheel(
+            observed,
+            num_frequency_divisions=NF,
+            random_seed=3,
+            output_path=fresh_output_path(),
+        )
         block = OffGrid("spectral", 1.0, method)
         if method == "sample":
             wheel.add(block, data_domain="frequency")
@@ -731,7 +808,12 @@ class TestRefusals:
                 raise ValueError("synthetic: the translated blocks must be finite")
             return real_transform(value, target_domain, **options)
 
-        wheel = Wheel(observed, num_frequency_divisions=NF, random_seed=3)
+        wheel = Wheel(
+            observed,
+            num_frequency_divisions=NF,
+            random_seed=3,
+            output_path=fresh_output_path(),
+        )
         wheel.add(
             FixedNoiseBlock("floor", white_covariance(observed, 1.0))
         )  # time grid
@@ -780,7 +862,12 @@ class TestRefusals:
             ):
                 return self._publish(conditional_residual, self.offend_in == "sample")
 
-        wheel = Wheel(observed, num_frequency_divisions=NF, random_seed=3)
+        wheel = Wheel(
+            observed,
+            num_frequency_divisions=NF,
+            random_seed=3,
+            output_path=fresh_output_path(),
+        )
         block = WrongShape("spectral", method)
         if method == "sample":
             wheel.add(block, data_domain="frequency")
@@ -805,7 +892,12 @@ class TestRefusals:
                 state.template["A"][0] = np.nan
                 return state
 
-        wheel = Wheel(observed, num_frequency_divisions=NF, random_seed=3)
+        wheel = Wheel(
+            observed,
+            num_frequency_divisions=NF,
+            random_seed=3,
+            output_path=fresh_output_path(),
+        )
         wheel.add(NaNSignal("spectral", 1.0), data_domain="frequency")
         before = snapshot(wheel)
         with pytest.raises(
@@ -821,7 +913,12 @@ class TestRefusals:
     def test_division_counts_off_wdm_are_refused_before_the_block_runs(
         self, observed, domain
     ):
-        wheel = Wheel(observed, num_frequency_divisions=NF, random_seed=3)
+        wheel = Wheel(
+            observed,
+            num_frequency_divisions=NF,
+            random_seed=3,
+            output_path=fresh_output_path(),
+        )
         wheel.add(FixedNoiseBlock("floor", white_covariance(observed, 1.0)))
         wheel.add(LevelSignal("time", 1.0))
         before = snapshot(wheel)
