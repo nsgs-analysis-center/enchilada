@@ -39,7 +39,7 @@ from typing import Any, cast
 import h5py
 import numpy as np
 
-from enchilada.block import ROLES, Block, Role
+from enchilada.block import ROLES, Block, Role, _check_covariance, _check_role
 from enchilada.block_state import BlockState, check_on_grid
 from enchilada.block_tridiagonal import AnyCovariance
 from enchilada.data import L1Data
@@ -920,12 +920,17 @@ class L2Data:
                 raise TypeError(
                     f"{label} must return a BlockState, got {type(rebuilt).__name__}"
                 )
-            self._check_role(
-                label, name, self._role_of(info.group, name), rebuilt, resolved
-            )
+            note = f" (rebuilding step {resolved})"
+            role = self._role_of(info.group, name)
+            how = "was recorded with"
+            _check_role(rebuilt, role, label=label, name=name, how=how, note=note)
             if rebuilt.covariance is not None:
-                self._check_covariance(
-                    label, rebuilt.covariance, reference, grid, resolved
+                _check_covariance(
+                    rebuilt.covariance,
+                    reference.channel_names,
+                    grid,
+                    label=label,
+                    note=note,
                 )
             if rebuilt.template is not None:
                 check_on_grid(
@@ -938,47 +943,6 @@ class L2Data:
                 )
             result[name] = _state_on_grid(rebuilt, home_grid, reference_data=reference)
         return result
-
-    @staticmethod
-    def _check_covariance(
-        label: str, covariance: AnyCovariance, reference: L1Data, grid: Grid, step: int
-    ) -> None:
-        """The Wheel's covariance checks: channel names and the block's grid."""
-        if covariance.channel_names != tuple(reference.channel_names):
-            raise ValueError(
-                f"{label} covariance channel_names {covariance.channel_names} do "
-                f"not match the data's {tuple(reference.channel_names)} "
-                f"(rebuilding step {step})"
-            )
-        if covariance.grid != grid:
-            raise ValueError(
-                f"{label} covariance is on grid {covariance.grid} but the block is "
-                f"registered on grid {grid}; publish the covariance on the grid of "
-                f"the data the block received (rebuilding step {step})"
-            )
-
-    @staticmethod
-    def _check_role(
-        label: str, name: str, role: Role, state: BlockState, step: int
-    ) -> None:
-        """The Wheel's role rules, applied to a rebuilt state."""
-        if role == "signal":
-            if state.covariance is not None:
-                raise ValueError(
-                    f"{label} returned a covariance but {name!r} was recorded with "
-                    f"role 'signal' (rebuilding step {step})"
-                )
-        else:
-            if state.template is not None:
-                raise ValueError(
-                    f"{label} returned a template but {name!r} was recorded with "
-                    f"role 'noise' (rebuilding step {step})"
-                )
-            if state.covariance is None:
-                raise ValueError(
-                    f"{label} must return a covariance because {name!r} was "
-                    f"recorded with role 'noise' (rebuilding step {step})"
-                )
 
     def states(self, step: int, blocks: Iterable[Block]) -> dict[str, BlockState]:
         """Each given block's state at `step`, keyed by name in the order given.

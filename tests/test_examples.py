@@ -417,16 +417,15 @@ def test_mojito_wdm_wheel_example_builds_a_wdm_wheel(tmp_path, capsys):
     write_mojito_file(path, n=4096)  # 1024 s at 4 Hz
     example = load_example("mojito_wdm_wheel")
     wheel = example.main(path, num_frequency_divisions=8, factor=4, duration_s=1000.0)
-    residual = wheel.residual()
-    assert residual.data_domain == "wdm"
-    assert residual.wdm_grid == WDMGrid(
+    assert wheel.home_grid.wdm_grid == WDMGrid(
         num_frequency_divisions=8, num_time_divisions=124
     )
+    residual = wheel.residual()  # on the observation's (time) grid
+    assert residual.data_domain == "time"
     assert residual.num_time_samples == 992  # 3968 native samples / 4
     assert residual.sample_rate_hz == 1.0
     assert residual.start_time_gps == MOJITO_T0
-    for name in residual.channel_names:
-        assert residual.channel_data[name].shape == (8, 124)
+    assert wheel.ledger["echo"].template is None
     out = capsys.readouterr().out
     assert "window: 992.0 s" in out, out
     assert "WDM grid: Nf = 8, Nt = 124" in out, out
@@ -435,7 +434,7 @@ def test_mojito_wdm_wheel_example_builds_a_wdm_wheel(tmp_path, capsys):
     for name in residual.channel_names:
         assert f"  {name}: rms" in out, out
     assert out.count("per WDM coefficient") == len(residual.channel_names), out
-    assert "residual: domain wdm" in out, out
+    assert "home grid: WDMGrid(" in out, out
     proc = subprocess.run(
         [sys.executable, str(EXAMPLES / "mojito_wdm_wheel.py")],
         capture_output=True,

@@ -127,7 +127,7 @@ def test_block_without_initial_sample_is_refused(observed):
         f"block 'sample_only' does not implement initial_sample; {_PROTOCOL}"
     )
     assert len(wheel.ledger) == 0
-    assert wheel._blocks == []
+    assert wheel._registered == {}
     assert wheel._rng.bit_generator.state == before
 
 
@@ -206,14 +206,12 @@ def test_initial_sample_consumes_the_campaign_rng_reproducibly(observed):
         ("frequency", "time"),
         ("time", "frequency"),
         ("time", "wdm"),
-        ("wdm", "wdm"),
     ],
 )
 def test_initial_sample_receives_inputs_on_the_selected_grid_and_round_trips(
     observed, arrival_domain, block_domain
 ):
-    arrival_options = {"num_frequency_divisions": 8} if arrival_domain == "wdm" else {}
-    arrival = transform(observed, arrival_domain, **arrival_options)
+    arrival = transform(observed, arrival_domain)
     block_options = {"num_time_divisions": 4} if block_domain == "wdm" else {}
     wheel = Wheel(arrival, num_frequency_divisions=8, random_seed=23)
     block = StartingBlock()
@@ -319,9 +317,7 @@ def test_failed_initial_sample_leaves_registration_and_rng_unchanged(
     with pytest.raises(expected, match=message):
         wheel.add(FailingStart(), data_domain=block_domain)
     assert len(wheel.ledger) == 0
-    assert wheel._blocks == []
-    assert wheel._block_domains == {}
-    assert wheel._roles == {}
+    assert wheel._registered == {}
     assert wheel._rng.bit_generator.state == before
     np.testing.assert_allclose(wheel.residual().channel_data["A"], 5)
     # The same name can be retried, and the discarded draw never reached the RNG.

@@ -109,14 +109,13 @@ class ConstantSignal:
         return self._render(conditional_residual)
 
 
-@pytest.mark.parametrize("arrival_domain", ["time", "frequency", "wdm"])
+@pytest.mark.parametrize("arrival_domain", ["time", "frequency"])
 @pytest.mark.parametrize("third_domain", ["frequency", "wdm"])
 def test_mixed_blocks_receive_matching_inputs_and_report_on_the_arrival_grid(
     arrival_domain, third_domain
 ):
     data = observations()
-    options = {"num_frequency_divisions": 8} if arrival_domain == "wdm" else {}
-    arrival = transform(data, arrival_domain, **options)
+    arrival = transform(data, arrival_domain)
     wheel = Wheel(arrival, num_frequency_divisions=8, random_seed=42)
     domains = ("time", "frequency", third_domain)
     blocks = {}
@@ -285,22 +284,6 @@ def test_a_start_on_the_wrong_wdm_grid_is_refused(monkeypatch):
         np.testing.assert_allclose(
             wheel.residual().channel_data[name], data.channel_data[name], rtol=1e-12
         )
-
-
-def test_wheel_rejects_mutated_wdm_buffers_with_same_time_sample_count():
-    data = L1Data(
-        {name: np.zeros((4, 16)) for name in ("A", "E")},
-        sample_rate_hz=0.4,
-        tdi_generation="2.0",
-        physical_observable="fractional_frequency",
-        data_domain="wdm",
-    )
-    original_grid = data.wdm_grid
-    for name in data.channel_names:
-        data.channel_data[name] = np.zeros((8, 8))
-    with pytest.raises(ValueError, match="shape"):
-        Wheel(data)
-    assert data.wdm_grid is original_grid
 
 
 @pytest.mark.parametrize("domain", ["time", "frequency"])
@@ -474,10 +457,7 @@ def test_start_covariance_with_reordered_channel_names_is_refused_at_registratio
     with pytest.raises(ValueError, match="channel_names"):
         wheel.add(starting_at(EchoNoise("noise"), start))
     assert len(wheel.ledger) == 0
-    assert wheel._blocks == []
-    assert wheel._block_domains == {}
-    assert wheel._block_indices == {}
-    assert wheel._roles == {}
+    assert wheel._registered == {}
     assert wheel.covariance is None
     assert wheel._rng.bit_generator.state == rng_before
 

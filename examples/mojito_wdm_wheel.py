@@ -1,11 +1,11 @@
-"""Load a Mojito L1 window, decimate it, store it as WDM and run a Wheel on it.
+"""Load a Mojito L1 window, decimate it and run a Wheel on a WDM home grid.
 
 Needs a Mojito L1 file:
 
     uv run --no-sync python examples/mojito_wdm_wheel.py /path/to/mojito_light_..._L1.h5
 
 or set ENCHILADA_MOJITO_L1 to the file path. `load_mojito.py` is the data side
-of the Mojito story; this is the Wheel side. A WDM observation needs exactly
+of the Mojito story; this is the Wheel side. A WDM grid needs exactly
 `num_frequency_divisions * num_time_divisions` samples, both counts even, and
 neither `transform` nor the loader pads or trims, so `fit_window` sizes the
 window first: the longest one of at most `duration_s` whose decimated record
@@ -80,14 +80,14 @@ def main(
     for name in observed.channel_names:
         rms = float(np.sqrt(np.mean(observed.channel_data[name] ** 2)))
         print(f"  {name}: rms {rms:.3e} per WDM coefficient")
-    # WDM observations: their grid is the campaign's home grid, no count needed.
-    wheel = Wheel(observed, random_seed=0)
-    wheel.add(EchoBlock(name="echo"))
+    # The Wheel takes the time series and moves it onto the WDM home grid; the
+    # echo block asks for that grid.
+    wheel = Wheel(data, num_frequency_divisions=num_frequency_divisions, random_seed=0)
+    wheel.add(EchoBlock(name="echo"), data_domain="wdm")
     # EchoBlock adds no signal, so its "[echo] ... residual RMS" line repeats the A
     # rms above: the block was served the WDM coefficients.
     wheel.run(num_cycles=1)
-    residual = wheel.residual()
-    print(f"residual: domain {residual.data_domain} on {residual.wdm_grid}")
+    print(f"home grid: {wheel.home_grid.wdm_grid}")
     return wheel
 
 

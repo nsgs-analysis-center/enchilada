@@ -18,16 +18,13 @@ def toy():
     return module
 
 
-@pytest.mark.parametrize("arrival_domain", ["frequency", "wdm"])
-def test_toy_time_blocks_preserve_draws_on_translated_observations(toy, arrival_domain):
+def test_toy_time_blocks_preserve_draws_on_translated_observations(toy):
     data = toy.make_observed()
-    options = {"num_frequency_divisions": 8} if arrival_domain == "wdm" else {}
-    translated_data = transform(data, arrival_domain, **options)
+    translated_data = transform(data, "frequency")
     chains = []
     wheels = []
     for observed in (data, translated_data):
-        # One 8 x 512 home grid for both campaigns (for the wdm case, the
-        # observations' own).
+        # One 8 x 512 home grid for both campaigns.
         wheel = Wheel(observed, num_frequency_divisions=8, random_seed=42)
         for name, frequency in (("slow", 0.004), ("fast", 0.011)):
             wheel.add(toy.SineBlock(name, frequency), data_domain="time")

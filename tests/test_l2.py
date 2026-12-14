@@ -1480,6 +1480,25 @@ class TestWheelRecords:
         assert wheel.l2.num_steps == 0
         np.testing.assert_array_equal(wheel.l2.chain("a", "amplitude"), [1.0])
 
+    def test_a_refused_noise_sample_keeps_the_noise_sum(self, tmp_path, observed):
+        class RelabelsNoise(Level):
+            def sample(self, *args, **kwargs):
+                state = super().sample(*args, **kwargs)  # variance 1 -> 2
+                state.parameters["label"] = 1.0
+                return state
+
+        wheel = Wheel(
+            observed,
+            num_frequency_divisions=8,
+            random_seed=0,
+            output_path=tmp_path / "c.h5",
+        )
+        wheel.add(RelabelsNoise("noise", 1.0))
+        covariance_before = wheel.covariance.blocks.copy()
+        with pytest.raises(ValueError, match="the key set is fixed at registration"):
+            wheel.run(1)
+        np.testing.assert_array_equal(wheel.covariance.blocks, covariance_before)
+
     def test_an_unrecordable_start_is_refused_at_registration(self, tmp_path, observed):
         wheel = Wheel(
             observed,
@@ -1584,17 +1603,8 @@ class TestWheelRecords:
                 (1,),
             ]
 
-    @pytest.mark.parametrize("arrival", ["time", "wdm"])
-    def test_rebuilt_states_match_the_wheel_across_grids(
-        self, tmp_path, observed, arrival
-    ):
-        # A time observation gets its WDM home grid from the divisions; a WDM
-        # observation is its own home grid.
-        data = (
-            observed
-            if arrival == "time"
-            else transform(observed, "wdm", num_frequency_divisions=8)
-        )
+    def test_rebuilt_states_match_the_wheel_across_grids(self, tmp_path, observed):
+        data = observed
         with Wheel(
             data,
             num_frequency_divisions=8,

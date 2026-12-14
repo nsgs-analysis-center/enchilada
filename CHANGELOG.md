@@ -52,11 +52,13 @@ All notable changes to enchilada are documented here. The format follows
   noise_blocks=(), random_seed=0, num_frequency_divisions=None,
   num_time_divisions=None)`: `noise_blocks` are registered first (each must
   declare `role = "noise"`); the division counts set the scratch Wheel's home
-  grid.
+  grid. WDM `observed_data` reaches the Wheel as its time series, and the
+  blocks are registered on the data's WDM grid.
 - `Wheel(observed_data, *, num_frequency_divisions=None,
   num_time_divisions=None, random_seed=None)`: the campaign lives on a WDM
   *home grid* chosen at construction (`wheel.home_grid`); time or frequency
-  observations are transformed onto it once, WDM observations bring their grid.
+  observations are transformed onto it once; WDM observations are refused
+  (pass the time series as read).
   Templates, the residual and both sums live there; `add(block, *,
   data_domain=None, ...)` serves each block on the grid it asks for by exact
   data transforms (`None` is the observations' own grid, `"wdm"` without counts

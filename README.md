@@ -397,7 +397,7 @@ Wheel uses descriptive arguments at each entry point:
 
 | Entry point | Signature |
 | --- | --- |
-| Constructor | `Wheel(observed_data, *, num_frequency_divisions=None, num_time_divisions=None, random_seed=None, output_path=None)`; time or frequency observations need one count (the other is derived), WDM observations bring their grid; `output_path` records the campaign file |
+| Constructor | `Wheel(observed_data, *, num_frequency_divisions=None, num_time_divisions=None, random_seed=None, output_path=None)`; observations as read (time series, or their Fourier transform; WDM is refused) need one count (the other is derived); `output_path` records the campaign file |
 | Register a block | `add(block_to_register, *, data_domain=None, num_frequency_divisions=None, num_time_divisions=None)`; `None` serves the observations' own grid, `data_domain="wdm"` without counts the home grid |
 | Sample complete cycles | `run(num_cycles, on_cycle_complete=None)` |
 | Read a residual | `residual(exclude_block_name=None)` |
@@ -946,7 +946,7 @@ about 40 s; the one-day example runs in well under a second. See
 
 ### Fitting a window to a WDM grid
 
-A WDM observation needs `num_frequency_divisions * num_time_divisions` samples
+A WDM grid needs `num_frequency_divisions * num_time_divisions` samples
 after decimation, both counts even, and neither `transform` nor the loader pads
 or trims. Choose `Nf`, take the largest even `Nt` with
 `factor * Nf * Nt * dt <= duration`, and pass `factor * Nf * Nt * dt` as

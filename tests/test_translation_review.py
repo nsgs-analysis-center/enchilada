@@ -68,8 +68,7 @@ def test_home_grid_block_receives_the_covariance_without_transform(
     observed, monkeypatch
 ):
     """A block on the home grid is handed the covariance as a deep copy; nothing
-    goes through transform(). WDM observations make the arrival grid the home
-    grid, so a default registration is on it too."""
+    goes through transform()."""
     import enchilada.wheel
 
     delegate = enchilada.wheel.transform
@@ -96,22 +95,16 @@ def test_home_grid_block_receives_the_covariance_without_transform(
             return current_block_state
 
     home = transform(observed, "wdm", num_frequency_divisions=8)
-    wheel = Wheel(home)
-    wheel.add(FixedNoiseBlock("noise", white_covariance(home, 2.0)))
-    wheel.add(starting_at(RecordCovariance(), BlockState()))
+    wheel = Wheel(observed, num_frequency_divisions=8)
+    noise = FixedNoiseBlock("noise", white_covariance(home, 2.0))
+    wheel.add(noise, data_domain="wdm")
+    wheel.add(starting_at(RecordCovariance(), BlockState()), data_domain="wdm")
     wheel.run(2)
     assert received == [2.0 / observed.fs, 2.0 / observed.fs]
 
 
-@pytest.mark.parametrize("arrival_domain", ["time", "wdm"])
-def test_rejected_translated_output_rolls_back_mutated_inputs_and_rng(
-    observed, arrival_domain
-):
-    arrival = (
-        observed
-        if arrival_domain == "time"
-        else transform(observed, "wdm", num_frequency_divisions=8)
-    )
+def test_rejected_translated_output_rolls_back_mutated_inputs_and_rng(observed):
+    arrival = observed
     fail = [True]
 
     class MutateInputs:

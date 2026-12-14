@@ -13,7 +13,7 @@ from enchilada.block_tridiagonal import AnyCovariance, BlockTridiagonalCovarianc
 from enchilada.data import L1Data
 from enchilada.domains import Grid
 from enchilada.l2 import STORED_DTYPES
-from enchilada.translation import _state_on_grid
+from enchilada.translation import _state_on_grid, transform
 from enchilada.wheel import Wheel
 
 
@@ -268,7 +268,9 @@ def check_block(
             requests nondeterministic initialization.
         num_frequency_divisions: Row count of the scratch Wheel's home grid;
             time or frequency ``observed_data`` need this or
-            ``num_time_divisions``, WDM observations need neither.
+            ``num_time_divisions``. WDM ``observed_data`` needs neither: the
+            Wheel gets its time series and a home grid of the same rows, and
+            the blocks are registered on the data's WDM grid.
         num_time_divisions: Column count of the scratch Wheel's home grid.
 
     This advances the supplied blocks' local state. It checks the exchange
@@ -286,8 +288,17 @@ def check_block(
                 f"declares role {declared!r}; every block in noise_blocks must "
                 "declare role 'noise'"
             )
+    # The Wheel takes the time series; blocks still work on the WDM data's grid.
+    wheel_data = observed_data
+    grid_options: dict[str, Any] = {}
+    if observed_data.wdm_grid is not None:
+        rows = observed_data.wdm_grid.num_frequency_divisions
+        wheel_data = transform(observed_data, "time")
+        grid_options = {"data_domain": "wdm", "num_frequency_divisions": rows}
+        if num_frequency_divisions is None and num_time_divisions is None:
+            num_frequency_divisions = rows
     wheel = Wheel(
-        observed_data=observed_data,
+        observed_data=wheel_data,
         num_frequency_divisions=num_frequency_divisions,
         num_time_divisions=num_time_divisions,
         random_seed=random_seed,
@@ -295,8 +306,8 @@ def check_block(
     reference = _zeroed(observed_data)
     home_grid = wheel.home_grid
     for noise_block in noise_blocks:
-        wheel.add(block_to_register=noise_block)
-    wheel.add(block_to_register=block_under_test)
+        wheel.add(block_to_register=noise_block, **grid_options)
+    wheel.add(block_to_register=block_under_test, **grid_options)
     first_entry = wheel.ledger[block_under_test.name]
     _check_round_trip(block_under_test, first_entry, reference, home_grid, "step 0")
 

@@ -127,10 +127,7 @@ def snapshot(wheel):
     total = wheel.covariance
     return {
         "names": list(wheel.ledger),
-        "roles": dict(wheel._roles),
-        "grids": dict(wheel._block_domains),
-        "blocks": list(wheel._blocks),
-        "block_indices": dict(wheel._block_indices),
+        "registered": dict(wheel._registered),
         "residual": wheel._working_residual.channel_data["A"].copy(),
         "covariance": None if total is None else total.A.copy(),
         "rng": wheel._rng.bit_generator.state,
@@ -157,16 +154,9 @@ def _same_array(after, before):
 def assert_unchanged(wheel, before):
     after = snapshot(wheel)
     assert after["names"] == before["names"]
-    assert after["roles"] == before["roles"]
-    assert after["grids"] == before["grids"]
-    assert [name for name, _ in after["blocks"]] == [
-        name for name, _ in before["blocks"]
-    ]
-    for (_, after_block), (_, before_block) in zip(
-        after["blocks"], before["blocks"], strict=True
-    ):
-        assert after_block is before_block
-    assert after["block_indices"] == before["block_indices"]
+    assert list(after["registered"].items()) == list(before["registered"].items())
+    for name, entry in before["registered"].items():
+        assert after["registered"][name].block is entry.block
     assert after["rng"] == before["rng"]
     assert after["signal_sum"] is before["signal_sum"]
     assert after["noise_sum"] is before["noise_sum"]
@@ -207,16 +197,9 @@ class TestConstruction:
         with pytest.raises(ValueError, match="divide"):
             Wheel(observed, num_frequency_divisions=6)
 
-    def test_wdm_observations_bring_their_own_home_grid(self, observed):
-        cells = home_of(observed)
-        assert Wheel(cells).home_grid == cells.grid
-        assert Wheel(cells, num_frequency_divisions=8).home_grid == cells.grid
-        assert Wheel(cells, num_time_divisions=8).home_grid == cells.grid
-        with pytest.raises(ValueError) as info:
-            Wheel(cells, num_frequency_divisions=4)
-        message = str(info.value)
-        assert "num_frequency_divisions=8" in message
-        assert "num_frequency_divisions=4" in message
+    def test_wdm_observations_are_refused(self, observed):
+        with pytest.raises(ValueError, match="pass the time series"):
+            Wheel(home_of(observed), num_frequency_divisions=NF)
 
     def test_the_old_signatures_stay_refused(self, observed):
         with pytest.raises(TypeError, match="positional"):
@@ -227,15 +210,9 @@ class TestConstruction:
         with pytest.raises(TypeError, match="role"):
             wheel.add(EchoBlock("echo"), role="signal")
 
-    @pytest.mark.parametrize("domain", ["time", "frequency", "wdm"])
+    @pytest.mark.parametrize("domain", ["time", "frequency"])
     def test_public_views_come_back_on_the_arrival_grid(self, observed, domain):
-        data = (
-            observed
-            if domain == "time"
-            else observed.to_frequency()
-            if domain == "frequency"
-            else home_of(observed)
-        )
+        data = observed if domain == "time" else observed.to_frequency()
         wheel = Wheel(data, num_frequency_divisions=NF)
         assert wheel.observed_data.grid == data.grid
         np.testing.assert_array_equal(
@@ -249,10 +226,6 @@ class TestConstruction:
             )
             assert not np.shares_memory(
                 view.channel_data["A"], wheel._working_residual.channel_data["A"]
-            )
-        if domain == "wdm":  # on the home grid the views are bit-exact copies
-            np.testing.assert_array_equal(
-                wheel.residual().channel_data["A"], data.channel_data["A"]
             )
 
 
@@ -291,7 +264,7 @@ class TestMixedGridCampaign:
             assert contribution.shape == (64,)  # the arrival grid
             np.testing.assert_allclose(contribution, block.value, rtol=1e-12)
             residual, _ = block.state.received[-1]
-            expected_grid = wheel._block_domains[name]
+            expected_grid = wheel._registered[name].grid
             assert residual.grid == expected_grid
             np.testing.assert_allclose(
                 transform(residual, "time").channel_data["A"],
@@ -439,11 +412,11 @@ class TestNoiseSum:
             white_covariance(observed.to_frequency(), 3.0).A,
         )
 
-    def test_wdm_observations_with_home_grid_blocks_are_bit_exact(self, observed):
+    def test_home_grid_blocks_are_bit_exact(self, observed):
         cells = home_of(observed)
-        wheel = Wheel(cells)
+        wheel = Wheel(observed, num_frequency_divisions=NF)
         noise, signal = WhiteNoise("noise", 1.0), LevelSignal("signal", 1.0)
-        wheel.add(noise)
+        wheel.add(noise, data_domain="wdm")
         wheel.add(signal, data_domain="wdm")
         wheel.run(1)
         residual, covariance = signal.state.received[-1]
@@ -453,13 +426,13 @@ class TestNoiseSum:
             residual.channel_data["A"], cells.channel_data["A"]
         )  # its own template is left in
         np.testing.assert_array_equal(
-            wheel.residual().channel_data["A"], cells.channel_data["A"] - template
+            wheel._working_residual.channel_data["A"],
+            cells.channel_data["A"] - template,
         )
         np.testing.assert_array_equal(covariance.blocks, noise.published[-1].blocks)
         np.testing.assert_array_equal(
             wheel.covariance.blocks, noise.published[-1].blocks
         )
-        np.testing.assert_array_equal(wheel.contribution("signal")["A"], template)
 
     def test_a_noise_block_on_another_wdm_grid_is_kept_native_and_summed_at_home(
         self, observed
@@ -552,7 +525,7 @@ class TestHomeGridHandOver:
         with pytest.raises(RuntimeError, match="scribbled on its residual"):
             wheel.add(Scribbler("scribbler", 1.0), data_domain="wdm")
         assert_unchanged(wheel, before)
-        assert "scribbler" not in wheel._roles
+        assert "scribbler" not in wheel._registered
 
     def test_a_hand_over_that_does_not_translate_is_refused_before_the_block_runs(
         self, observed
@@ -600,7 +573,9 @@ class TestDeclaredRoles:
         block = LevelSignal("turncoat", 1.0)
         wheel.add(block)
         block.role = "noise"
-        assert wheel._roles == {"turncoat": "signal"}
+        assert {n: r.role for n, r in wheel._registered.items()} == {
+            "turncoat": "signal"
+        }
         wheel.run(1)  # still adopted as a signal block
         np.testing.assert_allclose(wheel.contribution("turncoat")["A"], 1.0, rtol=1e-12)
         block.role = "nosie"
@@ -694,8 +669,8 @@ class TestDeclaredRoles:
         check_block(EchoBlock("echo"), home_of(observed))
         with pytest.raises(ValueError, match="num_frequency_divisions or num_time"):
             check_block(EchoBlock("echo"), observed)
-        with pytest.raises(ValueError, match="num_frequency_divisions=4"):
-            check_block(EchoBlock("echo"), home_of(observed), num_frequency_divisions=4)
+        # WDM data: the block stays on the data's grid, the home grid is the counts'.
+        check_block(EchoBlock("echo"), home_of(observed), num_frequency_divisions=4)
 
 
 class TestRefusals:
@@ -772,7 +747,7 @@ class TestRefusals:
         ):
             wheel.add(WhiteNoise("spectral", 1.0), data_domain="frequency")
         assert_unchanged(wheel, before)
-        assert "spectral" not in wheel._roles
+        assert "spectral" not in wheel._registered
         with pytest.raises(
             ValueError, match="floor.sample covariance does not translate"
         ):

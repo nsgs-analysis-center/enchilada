@@ -204,14 +204,16 @@ class TestRoles:
         ):
             wheel.add(typo)
         assert len(wheel.ledger) == 0
-        assert wheel._blocks == []
-        assert wheel._roles == {}
+        assert wheel._registered == {}
 
     def test_roles_are_recorded_per_block(self, observed):
         wheel = Wheel(observed, num_frequency_divisions=8)
         wheel.add(WhiteNoise("noise", 1.0, {}))
         wheel.add(ConstSignal("signal", 1.0))
-        assert wheel._roles == {"noise": "noise", "signal": "signal"}
+        assert {n: r.role for n, r in wheel._registered.items()} == {
+            "noise": "noise",
+            "signal": "signal",
+        }
 
     @pytest.mark.parametrize("method", ["initial_sample", "sample"])
     def test_a_signal_block_may_not_return_a_covariance(self, observed, method):
@@ -279,10 +281,9 @@ class TestRoles:
                 wheel.run(1)
         assert_unchanged(wheel, before)
         if method == "initial_sample":
-            assert "offender" not in wheel._roles
-            assert "offender" not in wheel._block_indices
+            assert "offender" not in wheel._registered
         else:
-            assert wheel._roles["offender"] == declared
+            assert wheel._registered["offender"].role == declared
 
     def test_a_noise_block_cannot_smuggle_a_non_finite_covariance_past_revalidation(
         self, observed
@@ -310,7 +311,10 @@ class TestRoles:
         with pytest.raises(ValueError, match=re.escape("blocks must be finite")):
             wheel.run(1)
         assert_unchanged(wheel, before)
-        assert wheel._roles == {"smuggler": "noise", "signal": "signal"}
+        assert {n: r.role for n, r in wheel._registered.items()} == {
+            "smuggler": "noise",
+            "signal": "signal",
+        }
         np.testing.assert_allclose(wheel.covariance.A, home_level(observed, 1.0))
 
 
@@ -471,7 +475,7 @@ class TestNoiseSum:
         np.testing.assert_array_equal(wheel.ledger["a"].covariance.A, 2.0)
         np.testing.assert_allclose(wheel.covariance.A, home_level(observed, 5.0))
         np.testing.assert_allclose(
-            wheel._noise_sum.excluding(wheel._block_indices["b"]).A,
+            wheel._noise_sum.excluding(wheel._registered["b"].index).A,
             home_level(observed, 2.0),
         )
 

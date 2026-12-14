@@ -151,15 +151,12 @@ def test_gb_context_requires_independent_channels_and_returns_psd_units(gb_model
     np.testing.assert_allclose(psds["A"], 2.0 * ones / data.Tobs)
 
 
-@pytest.mark.parametrize("storage_domain", ["time", "wdm"])
 def test_gb_frequency_registration_reads_the_home_grid_noise_on_its_frequency_grid(
-    gb_model, spectral_context, storage_domain
+    gb_model, spectral_context
 ):
     data, noise = spectral_context
-    options = {"num_frequency_divisions": 8} if storage_domain == "wdm" else {}
-    observed = transform(data, storage_domain, **options)
-    # An 8 x 8 home grid: the WDM observations' own grid, or the time data's.
-    wheel = Wheel(observed, num_frequency_divisions=8, random_seed=0)
+    observed = data
+    wheel = Wheel(observed, num_frequency_divisions=8, random_seed=0)  # 8 x 8
     # Noise registers first: GBBlock.initial_sample needs the covariance.
     wheel.add(FixedNoiseBlock("noise", noise), data_domain="frequency")
     block = make_block(gb_model)

@@ -222,25 +222,22 @@ def test_covariance_input_and_output_snapshots_are_isolated(observed, data_domai
 
 
 def test_residual_overflow_is_rejected_before_registration(observed):
-    # WDM observations are the home grid itself, so nothing is transformed and
-    # the overflow happens in the subtraction, as this test means it to.
-    data = transform(observed, "wdm", num_frequency_divisions=8)
+    # A home-grid template of -max: the transforms stay finite and the overflow
+    # happens in the subtraction, as this test means it to.
     data = replace(
-        data,
+        observed,
         channel_data={
-            ch: np.full_like(x, 1e308) for ch, x in data.channel_data.items()
+            ch: np.full_like(x, 1e300) for ch, x in observed.channel_data.items()
         },
     )
+    home = transform(data, "wdm", num_frequency_divisions=8)
+    largest = np.finfo(np.float64).max
+    template = {ch: -largest * np.sign(x) for ch, x in home.channel_data.items()}
 
-    wheel = Wheel(data)
+    wheel = Wheel(data, num_frequency_divisions=8)
     with pytest.raises(ValueError, match="non-finite"):
-        wheel.add(
-            starting_at(
-                Counter(),
-                data.block_state({ch: -x for ch, x in data.channel_data.items()}),
-            ),
-        )
+        wheel.add(starting_at(Counter(), home.block_state(template)), data_domain="wdm")
     assert len(wheel.ledger) == 0
     np.testing.assert_array_equal(
-        wheel.working_residual.channel_data["A"], data.channel_data["A"]
+        wheel._working_residual.channel_data["A"], home.channel_data["A"]
     )
