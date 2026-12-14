@@ -398,7 +398,7 @@ Wheel uses descriptive arguments at each entry point:
 | Entry point | Signature |
 | --- | --- |
 | Constructor | `Wheel(observed_data, *, num_frequency_divisions=None, num_time_divisions=None, random_seed=None, output_path=None)`; observations as read (time series, or their Fourier transform; WDM is refused) need one count (the other is derived); `output_path` records the campaign file |
-| Register a block | `add(block_to_register, *, data_domain=None, num_frequency_divisions=None, num_time_divisions=None)`; `None` serves the observations' own grid, `data_domain="wdm"` without counts the home grid |
+| Register a block | `add(block_to_register, *, data_domain=None, num_frequency_divisions=None, num_time_divisions=None, fixed=False)`; `None` serves the observations' own grid, `data_domain="wdm"` without counts the home grid; a `fixed` block keeps its start and is never sampled |
 | Sample complete cycles | `run(num_cycles, on_cycle_complete=None)` |
 | Read a residual | `residual(exclude_block_name=None)` |
 | Read a block's signal | `contribution(block_name)` |

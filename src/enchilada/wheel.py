@@ -33,12 +33,13 @@ _PROTOCOL = (
 
 @dataclass(frozen=True)
 class _Registered:
-    """A registered block, its role, its grid and its slot in the two sums."""
+    """A registered block: its role, grid, slot in the two sums and whether fixed."""
 
     block: Block
     role: Role
     grid: Grid
     index: int
+    fixed: bool
 
 
 def _signal_on(
@@ -236,6 +237,7 @@ class Wheel:
         data_domain: str | None = None,
         num_frequency_divisions: int | None = None,
         num_time_divisions: int | None = None,
+        fixed: bool = False,
     ) -> None:
         """Register a block and adopt the state its initial_sample returns.
 
@@ -249,13 +251,16 @@ class Wheel:
         data_domain picks the block's grid: None for the observation's grid,
         "wdm" for the home grid (or, with division counts, another WDM grid),
         "time" or "frequency".
+
+        A fixed block keeps that state: `run` never samples it, and records it
+        unchanged at every step.
         """
         self._require_recordable()
         grid = self._block_grid(
             data_domain, num_frequency_divisions, num_time_divisions
         )
         name, role = self._name_and_role(block_to_register)
-        entry = _Registered(block_to_register, role, grid, index=len(self._registered))
+        entry = _Registered(block_to_register, role, grid, len(self._registered), fixed)
         conditional_residual, covariance = self._block_inputs(name, entry)
         rng = deepcopy(self._rng)
         returned = block_to_register.initial_sample(
@@ -371,6 +376,13 @@ class Wheel:
             # A partial cycle records nothing: entries wait for the whole cycle.
             pending: dict[str, _Encoded] = {}
             for name, entry in self._registered.items():
+                if entry.fixed:
+                    if self._recorder is not None:
+                        parameters = self._ledger._states_by_block_name[name].parameters
+                        pending[name] = self._recorder.encode(
+                            name, "initial_sample", parameters, registering=False
+                        )
+                    continue
                 conditional_residual, covariance = self._block_inputs(name, entry)
                 current_block_state = _state_on_grid(
                     self._ledger[name], entry.grid, reference_data=self._home_data

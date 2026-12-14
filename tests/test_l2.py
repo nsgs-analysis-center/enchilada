@@ -1480,6 +1480,25 @@ class TestWheelRecords:
         assert wheel.l2.num_steps == 0
         np.testing.assert_array_equal(wheel.l2.chain("a", "amplitude"), [1.0])
 
+    def test_a_fixed_block_is_never_sampled_and_recorded_every_step(
+        self, tmp_path, observed
+    ):
+        wheel = Wheel(
+            observed,
+            num_frequency_divisions=8,
+            random_seed=0,
+            output_path=tmp_path / "c.h5",
+        )
+        blocks = [Level("fixed", 1.0), Level("sampled", 1.0), Amplitude("a", 1.0)]
+        wheel.add(blocks[0], fixed=True)
+        wheel.add(blocks[1])
+        wheel.add(blocks[2], fixed=True)
+        wheel.run(2)
+        np.testing.assert_array_equal(wheel.l2.chain("fixed", "variance"), [1, 1, 1])
+        np.testing.assert_array_equal(wheel.l2.chain("sampled", "variance"), [1, 2, 3])
+        np.testing.assert_array_equal(wheel.l2.chain("a", "amplitude"), [1, 1, 1])
+        assert_rebuilds_wheel(wheel, blocks, atol=1e-12)
+
     def test_a_refused_noise_sample_keeps_the_noise_sum(self, tmp_path, observed):
         class RelabelsNoise(Level):
             def sample(self, *args, **kwargs):

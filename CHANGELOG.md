@@ -8,6 +8,9 @@ All notable changes to enchilada are documented here. The format follows
 
 ### Added
 
+- `Wheel.add(..., fixed=True)`: any block keeps the state its
+  `initial_sample` returned; `run` never samples it and records it unchanged
+  at every step.
 - `Grid`: a frozen value (`data_domain`, `num_time_samples`, `sample_rate_hz`,
   `wdm_grid`) with `channel_shape`, `observation_duration_s` and
   `same_record`; `L1Data.grid` returns the data's grid and `enchilada.domains`
