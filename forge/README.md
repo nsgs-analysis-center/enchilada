@@ -25,7 +25,7 @@ this folder assumes you have read it.
    `FORGE_ROWS` rows (default 64), the covariance registered as a
    `FixedNoiseBlock` (a block with `role = "noise"`), `ForgeBlock` (which
    declares `role = "signal"`) registered on its grid, the campaign folder the
-   Wheel writes (`output_path`), the posterior read from `wheel.l2` against a
+   Wheel writes (`output_path`), the posterior read from `wheel.l2_data` against a
    truth you type in, and a trace plot.
 
 ## Setup

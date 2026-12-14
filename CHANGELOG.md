@@ -105,7 +105,7 @@ All notable changes to enchilada are documented here. The format follows
   `write_every` complete cycles, after each `add`, at the end of each `run` and
   at `close()`; a crash loses only the rows not yet written, and after a
   failed write `add` and `run` raise `RuntimeError` while the folder keeps
-  what was written. `wheel.l2` is the live view; `Wheel.close()` or a
+  what was written. `wheel.l2_data` is the live view; `Wheel.close()` or a
   `with Wheel(...)` block writes what waits and closes the streams. Recorded
   parameters have string keys other than `"step"` and numeric values whose key
   set, dtype kind and shape are fixed at registration; a block whose source
@@ -119,7 +119,8 @@ All notable changes to enchilada are documented here. The format follows
   (`states`, `covariance`, `residual(step, blocks)`) as the Wheel keeps them:
   templates on the home grid as in the ledger, the noise sum on the home grid
   as `wheel.covariance`, and the residual formed on the home grid and returned
-  on the observation grid as `wheel.working_residual`. It rereads a stream
+  on the observation grid as `wheel.working_residual`; the rebuilds need
+  `observed_data`. It rereads a stream
   only when it changes and shows only the steps every block has written, so
   it can follow a campaign another process is still writing.
 - pyarrow (`>=18`) and pandas (`>=2.2.3`) as core dependencies: the Wheel
@@ -153,7 +154,8 @@ All notable changes to enchilada are documented here. The format follows
 - **Breaking:** h5py is a core dependency (orbit and Mojito files are HDF5),
   so Mojito loading and `NumericOrbit.from_hdf5` need no extra.
 - **Breaking:** `Wheel` requires `output_path`, a new folder it records the
-  campaign in, so `wheel.l2` is always an `L2Data`. `check_block` records its
+  campaign in; `wheel.l2_data` (formerly `wheel.l2`) is always an `L2Data`.
+  `check_block` records its
   scratch campaign into a temporary folder, so a block's parameters must be
   recordable to pass it.
 - **Breaking:** the campaign output is a folder of Arrow streams (format

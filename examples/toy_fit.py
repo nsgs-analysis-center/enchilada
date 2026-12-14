@@ -4,7 +4,7 @@ Blocks retain fixed model configuration. Wheel owns the current parameters,
 BlockState snapshots, the noise sum, and the sampling random stream. Each block
 draws its own start from its prior in initial_sample, with the RNG Wheel passes
 at registration; the Wheel records every block's parameters in a campaign folder
-and the chains are read back from it with `wheel.l2`. The sine blocks declare
+and the chains are read back from it with `wheel.l2_data`. The sine blocks declare
 role = "signal" and the white-noise block role = "noise" (the one noise block),
 so the sines receive its covariance, translated onto their time grid (exact for
 white noise), and the noise block itself receives None because it is alone.
@@ -263,7 +263,7 @@ def _fit(
                 )
 
         wheel.run(n_cycles, on_cycle_complete=report)
-        l2 = wheel.l2
+        l2 = wheel.l2_data
         results = {}
         for name, key in (
             ("slow", "amplitude"),

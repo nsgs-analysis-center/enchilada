@@ -421,7 +421,7 @@ Wheel uses descriptive arguments at each entry point:
 | Add two covariances | `noise_a + noise_b` (same grid and channel order) |
 | Translate a covariance | `transform(noise, target_domain, *, num_frequency_divisions=None, num_time_divisions=None)` (for a `Covariance`, the diagonal spectral-model rule below) |
 | Close the campaign output | `close()` writes what waits; `with Wheel(...) as wheel:` closes on exit |
-| Read the campaign output | `wheel.l2` live; `L2Data.open(path, *, observed_data=None)` from any process |
+| Read the campaign output | `wheel.l2_data` live; `L2Data.open(path, *, observed_data=None)` from any process |
 | Read recorded values | `parameters(name, step=-1)`, `chain(name, key)`, `table(name)` |
 | Rebuild from the output | `states`, `covariance` (home grid), `residual(step, blocks)` (observation grid) |
 | Implemented by every block | `block.state_from_parameters(parameters, reference_data)` |
@@ -524,9 +524,9 @@ with Wheel(
     wheel.add(my_block)
     wheel.run(1000)
     # (1001,): the start, then one row per cycle
-    chain = wheel.l2.chain(my_block.name, "amplitude")
+    chain = wheel.l2_data.chain(my_block.name, "amplitude")
     # the observation minus every signal block, as wheel.working_residual
-    latest = wheel.l2.residual(-1, [my_block])
+    latest = wheel.l2_data.residual(-1, [my_block])
 
 from enchilada import L2Data
 
@@ -552,7 +552,8 @@ key's dtype kind and shape fixed at registration; an array needs at least one
 value. A block whose number of sources varies publishes its arrays at the
 largest size it allows, padded with NaN for floats; an integer or bool array
 cannot hold NaN, so publish a mask parameter beside it. A state that breaks
-these rules is refused like an off-grid template and changes nothing.
+these rules is refused with one `ValueError` showing the layout, like an
+off-grid template, and changes nothing.
 
 Steps are global: step 0 holds the starts of the blocks added before the first
 `run`, and step `s` the state after the `s`-th complete cycle counted over
@@ -572,9 +573,10 @@ burn-in for a block registered before the first `run`.
 every signal template) rebuild through `state_from_parameters`, so they take
 the block instances. `covariance` and `residual` need every noise or signal
 block recorded at the step and ignore the rest; `states` rebuilds exactly the
-blocks given. `residual` needs the observation: pass `observed_data=` to
-`L2Data.open`, which also gives the rebuilds the orbit (without it they see a
-zero-valued reference with no orbit). `wheel.l2` has the Wheel's observation.
+blocks given. All three need the observation, which also gives the rebuilds
+the orbit: pass `observed_data=` to `L2Data.open`; `wheel.l2_data` has the
+Wheel's observation. A rebuilt state passes the same checks as a published
+one.
 
 The folder records the observation's grid and the Wheel's home grid
 (`l2.observation_grid`, `l2.home_grid`) beside each block's registered grid
@@ -590,14 +592,14 @@ two compare directly.
 Rows wait in memory and are written every `write_every` complete cycles
 (default 1), after each `add`, at the end of each `run` and at `close()`, which
 leaving the `with` block calls; a crash loses only the rows not yet written.
-`wheel.l2` reads the folder, so it shows a cycle once the cycle is written:
-inside `on_cycle_complete` with `write_every=1`, `wheel.l2.num_steps` is the
+`wheel.l2_data` reads the folder, so it shows a cycle once the cycle is written:
+inside `on_cycle_complete` with `write_every=1`, `wheel.l2_data.num_steps` is the
 step just completed; with a larger value it lags until the next write.
 Each write costs about 600 bytes of Arrow bookkeeping per block, and reading
 costs time per write: after 100,000 cycles a block of ten scalar parameters
 takes 100 MB and 6 s to read at `write_every=1`, 9 MB and 0.1 s at
 `write_every=100`. A reader rereads a block's whole stream whenever it changes,
-so reading `wheel.l2` inside every callback of a long campaign gets slow; raise
+so reading `wheel.l2_data` inside every callback of a long campaign gets slow; raise
 `write_every` when cycles are fast.
 `L2Data.open` reads the folder from any process, also while a Wheel writes it,
 and shows only the steps every block has written, skipping a batch that a crash

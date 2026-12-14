@@ -19,7 +19,7 @@ onto that time grid (exact for a white floor). One excess variance is shared
 across all channels. ExcessNoiseBlock refuses a None floor, so it must be
 registered after another noise block. The Wheel records both blocks in a
 campaign folder and the excess-variance chain is read back from it with
-`wheel.l2`. Run with:
+`wheel.l2_data`. Run with:
 
     uv run --no-sync python examples/noise_floor.py
 """
@@ -236,7 +236,7 @@ def run_example(
 
             wheel.run(n_cycles, on_cycle_complete=report)
             # Row 0 is the start; rows 1..n_cycles follow the cycles.
-            samples = wheel.l2.chain("excess", "variance")[burn_in + 1 :]
+            samples = wheel.l2_data.chain("excess", "variance")[burn_in + 1 :]
     return {
         "posterior_mean": float(samples.mean()),
         "posterior_std": float(samples.std()),

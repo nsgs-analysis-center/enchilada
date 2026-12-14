@@ -15,7 +15,7 @@ class Ledger:
 
     This stores current physical estimates. Sampler continuation and diagnostics
     stay on each block. The campaign output (`Wheel(output_path=...)`, read
-    through `wheel.l2`) holds the posterior history; `on_cycle_complete` is for
+    through `wheel.l2_data`) holds the posterior history; `on_cycle_complete` is for
     monitoring.
     """
 

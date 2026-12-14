@@ -1,35 +1,23 @@
 import numbers
 import os
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Never, cast
+from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, Never, cast
 
 import numpy as np
 import pandas as pd
-import pyarrow as pa
 
-from enchilada._l2_format import (
-    _METADATA,
-    _grid_from_json,
-    _read_json,
-    _read_stream,
-    _values,
-)
-from enchilada.block_state import (
-    BlockState,
-    Role,
-    _check_covariance,
-    _check_role,
-    check_on_grid,
-    check_rfft_endpoints,
-)
+from enchilada._l2_format import _grid_from_json, _read_block, _read_json
+from enchilada._sum_tree import NoiseSum, SignalSum
+from enchilada.block_state import BlockState, check_on_grid, check_rfft_endpoints
 from enchilada.block_tridiagonal import AnyCovariance
 from enchilada.domains import DOMAINS, Grid, WDMGrid, check_wdm_coefficients
 from enchilada.orbits import Orbit
 
 if TYPE_CHECKING:  # block.py imports this module
-    from enchilada.block import Block
+    from enchilada.block import Block, Role
 
 
 @dataclass(frozen=True, eq=False, init=False)
@@ -611,71 +599,61 @@ def _read_only(data: L1Data) -> L1Data:
     return replace(data, channel_data=views)
 
 
-@dataclass(frozen=True)
-class _Block:
-    """A recorded block: its metadata entry and its rows up to `num_steps`."""
+class _Block(NamedTuple):
+    """A recorded block: metadata entry, registration position, steps, columns."""
 
-    entry: Mapping[str, Any]
-    table: pa.Table
+    entry: dict[str, Any]
+    position: int
+    steps: np.ndarray
+    columns: dict[str, np.ndarray]
 
-    @property
-    def first_step(self) -> int:
-        return int(self.entry["first_step"])
-
-    @property
-    def role(self) -> Role:
-        role = self.entry["role"]
-        if role not in ("signal", "noise"):
-            raise ValueError(
-                f"block {self.entry['name']!r} has an unknown role {role!r} in the "
-                "campaign metadata"
-            )
-        return cast(Role, role)
-
-    def layout(self, key: str) -> tuple[str, tuple[int, ...]]:
-        for recorded, kind, shape in self.entry["parameters"]:
-            if recorded == key:
-                return kind, tuple(shape)
-        raise ValueError(
-            f"block {self.entry['name']!r} has no parameter {key!r}; recorded: "
-            f"{[recorded for recorded, _, _ in self.entry['parameters']]}"
-        )
-
-    def column(self, key: str, start: int = 0, length: int | None = None) -> np.ndarray:
-        kind, shape = self.layout(key)
-        rows = self.table.slice(start, length)
-        return _values(rows.column(key), kind, shape)
+    def at(self, row: int) -> dict[str, Any]:
+        return {key: values[row].copy() for key, values in self.columns.items()}
 
 
 class L2Data:
     """A read-only view of a campaign folder: chains, parameters and rebuilt states.
 
-    `wheel.l2` is this view while a campaign runs, showing what has been
-    written; `L2Data.open(path)` reads a finished folder. Steps are global:
-    step 0 holds the starts of the blocks added before the first `run`, step s
-    the state after the s-th complete cycle; a block added later has
-    `first_step(name) > 0`. Negative steps count from the latest, so -1 is the
-    current state.
-
-    The folder holds parameters, not templates. `states`, `covariance` and
-    `residual` take the block instances and rebuild through their
-    `state_from_parameters` on each block's grid, then combine the results on
-    the home grid as the Wheel does, so they compare directly with
-    `wheel.ledger`, `wheel.covariance` and `wheel.working_residual`.
-    `residual` needs the observation: attach it with `observed_data` (it also
-    carries the orbit blocks may need); `wheel.l2` has the Wheel's.
+    `wheel.l2_data` is this view while the campaign runs; `L2Data.open(path)`
+    reads a folder from any process. Step 0 holds the starts of the blocks
+    added before the first `run`, step s the state after the s-th complete
+    cycle, and negative steps count back from the latest. `states`,
+    `covariance` and `residual` rebuild through each block's
+    `state_from_parameters` and combine as the Wheel does, so they compare
+    directly with `wheel.ledger`, `wheel.covariance` and
+    `wheel.working_residual`; they need `observed_data`.
     """
 
     def __init__(
         self, path: str | os.PathLike[str], *, observed_data: L1Data | None = None
     ) -> None:
         self._folder = Path(path)
+        if not (self._folder / "campaign.json").is_file():
+            raise ValueError(f"{self._folder} is not an enchilada campaign folder")
         self._cache: dict[str, tuple[tuple[int, int], Any]] = {}
-        self._metadata()
+        observation = self._metadata()["observation"]
         self._observed: L1Data | None = None
-        self._observed_on_home: L1Data | None = None
+        self._home_observed: L1Data | None = None
         if observed_data is not None:
-            self._attach(observed_data)
+            found = tuple(
+                getattr(observed_data, name)
+                for name in ("start_time_gps", "tdi_generation", "physical_observable")
+            )
+            found = (tuple(observed_data.channel_names), observed_data.grid, *found)
+            expected = (
+                self.channel_names,
+                self.observation_grid,
+                observation["start_time_gps"],
+                observation["tdi_generation"],
+                observation["physical_observable"],
+            )
+            if found != expected:
+                raise ValueError(
+                    "observed_data does not match the campaign: its channel names, "
+                    "grid, start_time_gps, tdi_generation and physical_observable "
+                    f"are {found}, the campaign's {expected}"
+                )
+            self._observed = observed_data
 
     @classmethod
     def open(
@@ -684,75 +662,41 @@ class L2Data:
         """Read a campaign folder, optionally attaching the observation."""
         return cls(path, observed_data=observed_data)
 
-    def _attach(self, observed_data: L1Data) -> None:
-        observation = self._metadata()["observation"]
-        if tuple(observed_data.channel_names) != self.channel_names:
-            raise ValueError(
-                f"observed_data channel names {tuple(observed_data.channel_names)} "
-                f"do not match the campaign's {self.channel_names}"
-            )
-        if observed_data.grid != self.observation_grid:
-            raise ValueError(
-                f"observed_data grid {observed_data.grid} does not match the "
-                f"campaign's observation grid {self.observation_grid}"
-            )
-        for name in ("start_time_gps", "tdi_generation", "physical_observable"):
-            found, expected = getattr(observed_data, name), observation[name]
-            if found != expected:
-                raise ValueError(
-                    f"observed_data {name} {found!r} does not match the "
-                    f"campaign's {expected!r}"
-                )
-        self._observed = observed_data
-
-    # ---- files -----------------------------------------------------------------
-
     def _cached[T](self, relative: str, read: Callable[[Path], T]) -> T:
-        """`read(path)`, reread only when the file has changed."""
+        """`read(path)`, reread only when the file changes."""
         path = self._folder / relative
         stat = path.stat()
         key = (stat.st_mtime_ns, stat.st_size)
-        hit = self._cache.get(relative)
-        if hit is None or hit[0] != key:
-            hit = (key, read(path))
-            self._cache[relative] = hit
-        return cast(T, hit[1])
+        if relative not in self._cache or self._cache[relative][0] != key:
+            self._cache[relative] = (key, read(path))
+        return cast(T, self._cache[relative][1])
 
     def _metadata(self) -> dict[str, Any]:
-        if not (self._folder / _METADATA).is_file():
-            raise ValueError(f"{self._folder} is not an enchilada campaign folder")
-        return self._cached(_METADATA, _read_json)
-
-    def _recorded(self) -> list[_Block]:
-        """Every block with at least one row, in registration order, unbounded."""
-        found = []
-        for index, entry in enumerate(self._metadata()["blocks"]):
-            table = self._cached(f"blocks/{index}.arrows", _read_stream)
-            if table is not None and table.num_rows:
-                found.append(_Block(entry, table))
-        return found
+        return self._cached("campaign.json", _read_json)
 
     def _blocks(self) -> dict[str, _Block]:
-        """The recorded blocks, each cut to the steps every block has written.
+        """Blocks with rows, cut to the last step every block has written.
 
-        A block registered after that step is left out: an earlier block lost
-        rows the later one has.
+        A block registered after that step is left out.
         """
-        recorded = self._recorded()
-        num_steps = self._num_steps(recorded)
-        return {
-            block.entry["name"]: replace(
-                block, table=block.table.slice(0, num_steps - block.first_step + 1)
+        found = []
+        for index, entry in enumerate(self._metadata()["blocks"]):
+            read = self._cached(
+                f"blocks/{index}.arrows",
+                partial(_read_block, layout=entry["parameters"]),
             )
-            for block in recorded
-            if block.first_step <= num_steps
-        }
-
-    @staticmethod
-    def _num_steps(recorded: list[_Block]) -> int:
-        if not recorded:
-            return 0
-        return min(block.first_step + block.table.num_rows - 1 for block in recorded)
+            if read is not None:
+                found.append(_Block(entry, index, *read))
+        last = min((int(block.steps[-1]) for block in found), default=0)
+        blocks = {}
+        for block in found:
+            rows = last - block.entry["first_step"] + 1
+            if rows > 0:
+                columns = {key: values[:rows] for key, values in block.columns.items()}
+                blocks[block.entry["name"]] = block._replace(
+                    steps=block.steps[:rows], columns=columns
+                )
+        return blocks
 
     def _block(self, name: str) -> _Block:
         blocks = self._blocks()
@@ -760,12 +704,13 @@ class L2Data:
             raise ValueError(f"unknown block {name!r}; recorded: {list(blocks)}")
         return blocks[name]
 
-    # ---- metadata --------------------------------------------------------------
+    def _grid(self, entry: list[Any]) -> Grid:
+        return _grid_from_json(entry, self._metadata()["observation"])
 
     @property
     def num_steps(self) -> int:
         """The last step every block has written; the output holds 0 to num_steps."""
-        return self._num_steps(self._recorded())
+        return max((int(b.steps[-1]) for b in self._blocks().values()), default=0)
 
     @property
     def block_names(self) -> tuple[str, ...]:
@@ -775,34 +720,29 @@ class L2Data:
     @property
     def observation_grid(self) -> Grid:
         """The grid of the observation the campaign ran on."""
-        observation = self._metadata()["observation"]
-        return _grid_from_json(observation["grid"], observation)
+        return self._grid(self._metadata()["observation"]["grid"])
 
     @property
     def home_grid(self) -> Grid:
         """The Wheel's home grid; rebuilt templates and the noise sum are on it."""
-        metadata = self._metadata()
-        return _grid_from_json(metadata["home_grid"], metadata["observation"])
+        return self._grid(self._metadata()["home_grid"])
 
     @property
     def channel_names(self) -> tuple[str, ...]:
         """The observation's channel names, in order."""
         return tuple(self._metadata()["observation"]["channel_names"])
 
-    def role(self, name: str) -> Role:
+    def role(self, name: str) -> "Role":
         """`"signal"` or `"noise"`."""
-        return self._block(name).role
+        return cast("Role", self._block(name).entry["role"])
 
     def first_step(self, name: str) -> int:
         """The step at which the block was registered; its first row is that state."""
-        return self._block(name).first_step
+        return int(self._block(name).entry["first_step"])
 
     def block_grid(self, name: str) -> Grid:
         """The grid the block was registered on and rebuilds on."""
-        entry = self._block(name).entry
-        return _grid_from_json(entry["grid"], self._metadata()["observation"])
-
-    # ---- parameters ------------------------------------------------------------
+        return self._grid(self._block(name).entry["grid"])
 
     def _resolve_step(self, step: int) -> int:
         if isinstance(step, bool) or not isinstance(step, (int, np.integer)):
@@ -811,265 +751,153 @@ class L2Data:
         resolved = int(step) + (num_steps + 1 if step < 0 else 0)
         if not 0 <= resolved <= num_steps:
             raise IndexError(
-                f"step {step} is out of range; the output holds steps 0 to "
-                f"{num_steps} (or {-(num_steps + 1)} to -1)"
+                f"step {step} is out of range; the output holds steps 0 to {num_steps}"
             )
         return resolved
 
     @staticmethod
-    def _row(name: str, block: _Block, resolved_step: int) -> int:
-        if resolved_step < block.first_step:
+    def _row(block: _Block, resolved: int) -> int:
+        first_step = block.entry["first_step"]
+        if resolved < first_step:
             raise ValueError(
-                f"block {name!r} was registered at step {block.first_step}; it has "
-                f"no state at step {resolved_step}"
+                f"block {block.entry['name']!r} was registered at step {first_step}; "
+                f"it has no state at step {resolved}"
             )
-        return resolved_step - block.first_step
+        return resolved - first_step
 
     def table(self, name: str) -> pd.DataFrame:
         """A block's parameters as a DataFrame indexed by step.
 
-        One column per parameter; a cell of an array parameter holds the array.
+        A cell of an array parameter holds the array.
         """
         block = self._block(name)
-        steps = block.table.column("step").to_numpy()
-        columns = {}
-        for key, _, _ in block.entry["parameters"]:
-            values = block.column(key)
-            columns[key] = values if values.ndim == 1 else list(values)
-        return pd.DataFrame(columns, index=pd.Index(steps, name="step"))
+        columns = {
+            key: values.copy() if values.ndim == 1 else list(values.copy())
+            for key, values in block.columns.items()
+        }
+        return pd.DataFrame(columns, index=pd.Index(block.steps.copy(), name="step"))
 
     def chain(self, name: str, key: str) -> np.ndarray:
-        """One parameter's values as an array `(rows, *shape)`.
-
-        Row i is step `first_step(name) + i`, so a late block's rows do not
-        line up with an earlier block's.
-        """
-        return self._block(name).column(key)
+        """One parameter as an array `(rows, *shape)`; row i is step first_step + i."""
+        columns = self._block(name).columns
+        if key not in columns:
+            raise ValueError(
+                f"block {name!r} has no parameter {key!r}; recorded: {list(columns)}"
+            )
+        return columns[key].copy()
 
     def parameters(self, name: str, step: int = -1) -> dict[str, Any]:
-        """A block's parameters at `step`, a fresh dict in the recorded key order.
-
-        Scalar keys are numpy scalars, the rest arrays of their recorded shape.
-        """
-        resolved = self._resolve_step(step)
+        """A block's parameters at `step`: numpy scalars and arrays, in order."""
+        resolved = self._resolve_step(step)  # first: a later snapshot holds it
         block = self._block(name)
-        return self._parameters_at(block, self._row(name, block, resolved))
+        return block.at(self._row(block, resolved))
 
-    @staticmethod
-    def _parameters_at(block: _Block, row: int) -> dict[str, Any]:
-        return {
-            key: block.column(key, row, 1)[0] for key, _, _ in block.entry["parameters"]
-        }
-
-    # ---- rebuilding ------------------------------------------------------------
-
-    def _home_observation(self, home_grid: Grid) -> L1Data:
-        """The attached observation on the home grid, transformed once per reader.
-
-        Callers check that an observation is attached.
-        """
+    def _home_observation(self) -> L1Data:
+        """The observation on the home grid, transformed once per reader."""
         from enchilada.translation import _data_on_grid  # translation imports data
 
-        if self._observed_on_home is None:
-            observed = cast(L1Data, self._observed)
-            self._observed_on_home = _data_on_grid(observed, home_grid)
-        return self._observed_on_home
-
-    def _zero_reference(self, grid: Grid) -> L1Data:
-        """A reference on `grid`: zero-valued channels, the campaign's metadata."""
-        observation = self._metadata()["observation"]
-        dtype = np.complex128 if grid.data_domain == "frequency" else np.float64
-        return L1Data(
-            {name: np.zeros(grid.channel_shape, dtype) for name in self.channel_names},
-            sample_rate_hz=grid.sample_rate_hz,
-            tdi_generation=observation["tdi_generation"],
-            physical_observable=observation["physical_observable"],
-            channel_names=self.channel_names,
-            num_time_samples=grid.num_time_samples,
-            start_time_gps=observation["start_time_gps"],
-            data_domain=grid.data_domain,
-        )
-
-    def _named(self, blocks: Iterable["Block"], caller: str) -> dict[str, "Block"]:
-        named: dict[str, Block] = {}
-        for block in blocks:
-            if isinstance(block, str):
-                raise TypeError(
-                    f"{caller} takes Block objects, not names: each block's "
-                    "state_from_parameters rebuilds its state"
-                )
-            if block.name in named:
-                raise ValueError(f"blocks have repeated names: {block.name!r}")
-            named[block.name] = block
-        recorded = self.block_names
-        unknown = [name for name in named if name not in recorded]
-        if unknown:
-            raise ValueError(f"unknown blocks {unknown}; recorded: {list(recorded)}")
-        return named
-
-    def _rebuild(
-        self, resolved: int, named: dict[str, "Block"]
-    ) -> dict[str, BlockState]:
-        """Rebuild each block's state at the resolved step, in the order given.
-
-        Templates come back on the home grid; covariances on their block's grid.
-        """
-        from enchilada.translation import _data_on_grid, _state_on_grid
-
-        home_grid = self.home_grid
-        observation = self._metadata()["observation"]
-        blocks = self._blocks()
-        # Resolve every block before rebuilding any: a late block fails first.
-        rows = {name: self._row(name, blocks[name], resolved) for name in named}
-        references: dict[Grid, L1Data] = {}
-        result: dict[str, BlockState] = {}
-        for name, block in named.items():
-            grid = _grid_from_json(blocks[name].entry["grid"], observation)
-            if grid not in references:
-                if self._observed is None:
-                    references[grid] = self._zero_reference(grid)
-                elif grid == home_grid:
-                    references[grid] = self._home_observation(home_grid)
-                else:
-                    references[grid] = _data_on_grid(self._observed, grid)
-            reference = _read_only(references[grid])
-            parameters = self._parameters_at(blocks[name], rows[name])
-            try:
-                rebuilt = block.state_from_parameters(parameters, reference)
-            except Exception as error:
-                hint = (
-                    "; attach observed_data if the block needs the orbit"
-                    if self._observed is None
-                    else ""
-                )
-                error.add_note(
-                    f"while L2Data rebuilt {name!r} at step {resolved}{hint}"
-                )
-                raise
-            label = f"{name}.state_from_parameters"
-            if not isinstance(rebuilt, BlockState):
-                raise TypeError(
-                    f"{label} must return a BlockState, got {type(rebuilt).__name__}"
-                )
-            note = f" (rebuilding step {resolved})"
-            _check_role(
-                rebuilt,
-                blocks[name].role,
-                label=label,
-                name=name,
-                how="was recorded with",
-                note=note,
-            )
-            if rebuilt.covariance is not None:
-                _check_covariance(
-                    rebuilt.covariance,
-                    reference.channel_names,
-                    grid,
-                    label=label,
-                    note=note,
-                )
-            if rebuilt.template is not None:
-                check_on_grid(
-                    rebuilt.template,
-                    channel_names=reference.channel_names,
-                    num_time_samples=reference.num_time_samples,
-                    data_domain=reference.data_domain,
-                    wdm_grid=reference.wdm_grid,
-                    context_label=f"{label} template",
-                )
-            result[name] = _state_on_grid(rebuilt, home_grid, reference_data=reference)
-        return result
-
-    def states(self, step: int, blocks: Iterable["Block"]) -> dict[str, BlockState]:
-        """Each given block's state at `step`, keyed by name in the order given.
-
-        Templates are on the home grid, where the Wheel's ledger keeps them, and
-        covariances on the grid they were published on, as in the ledger. Every
-        block in `blocks` must be recorded at `step`.
-        """
-        resolved = self._resolve_step(step)
-        return self._rebuild(resolved, self._named(blocks, "states"))
-
-    def _required(
-        self, what: str, role: Role, resolved: int, named: dict[str, "Block"]
-    ) -> dict[str, "Block"]:
-        """The given blocks of `role` recorded at the step; all of them are needed."""
-        needed = [
-            name
-            for name, block in self._blocks().items()
-            if block.role == role and block.first_step <= resolved
-        ]
-        missing = [name for name in needed if name not in named]
-        if missing:
-            raise ValueError(
-                f"{what} at step {resolved} needs every {role} block recorded "
-                f"there; missing {missing}"
-            )
-        return {name: named[name] for name in needed}
-
-    def covariance(self, step: int, blocks: Iterable["Block"]) -> AnyCovariance | None:
-        """The sum of the noise blocks' covariances at `step`, on the home grid.
-
-        Each rebuilt covariance is translated onto the home grid, as the
-        Wheel's noise sum takes it, then summed. Every noise block recorded at
-        `step` must be in `blocks`; other blocks are ignored. None when no noise
-        block is recorded at `step`.
-        """
-        from enchilada.translation import transform
-
-        resolved = self._resolve_step(step)
-        named = self._named(blocks, "covariance")
-        needed = self._required("covariance", "noise", resolved, named)
-        home_grid = self.home_grid
-        rows = (
-            None
-            if home_grid.wdm_grid is None
-            else home_grid.wdm_grid.num_frequency_divisions
-        )
-        total: AnyCovariance | None = None
-        for name, state in self._rebuild(resolved, needed).items():
-            # A noise rebuild always carries one: `_check_role` enforced it.
-            covariance = cast(AnyCovariance, state.covariance)
-            if covariance.grid != home_grid:
-                try:
-                    covariance = transform(
-                        covariance, home_grid.data_domain, num_frequency_divisions=rows
-                    )
-                except ValueError as error:
-                    raise ValueError(
-                        f"{name}.state_from_parameters covariance does not "
-                        f"translate onto the home grid {home_grid}: {error} "
-                        f"(rebuilding step {resolved})"
-                    ) from error
-            total = covariance if total is None else total + covariance
-        return total
-
-    def residual(self, step: int, blocks: Iterable["Block"]) -> L1Data:
-        """The observation minus every signal block's rebuilt template at `step`.
-
-        Formed on the home grid as the Wheel forms it, then returned on the
-        observation grid, as `wheel.working_residual` is. Needs
-        `observed_data`. Every signal block recorded at `step` must be in
-        `blocks`; other blocks are ignored.
-        """
         if self._observed is None:
             raise ValueError(
                 "no observed data attached; pass observed_data to L2Data.open"
             )
-        from enchilada.translation import _data_on_grid
+        if self._home_observed is None:
+            self._home_observed = _data_on_grid(self._observed, self.home_grid)
+        return self._home_observed
 
+    def _rebuild(
+        self, step: int, blocks: Iterable["Block"], role: "Role | None" = None
+    ) -> dict[str, tuple[int, BlockState, AnyCovariance | None]]:
+        """Each block's registration index and checked state at `step`.
+
+        The state is as `wheel.ledger` holds it; the covariance also comes on
+        the home grid. With a `role`, `blocks` must include every block of that
+        role recorded at `step`, and only those are rebuilt.
+        """
+        from enchilada.translation import _data_on_grid
+        from enchilada.wheel import _checked_state  # wheel imports data
+
+        home = self._home_observation()
         resolved = self._resolve_step(step)
-        named = self._named(blocks, "residual")
-        needed = self._required("residual", "signal", resolved, named)
-        observed = self._home_observation(self.home_grid)
-        channel_data = {
-            name: array.copy() for name, array in observed.channel_data.items()
+        recorded = self._blocks()
+        named: dict[str, Block] = {}
+        for block in blocks:
+            if isinstance(block, str):
+                raise TypeError(
+                    "pass Block objects, not names: each block's "
+                    "state_from_parameters rebuilds its state"
+                )
+            if block.name in named or block.name not in recorded:
+                raise ValueError(
+                    f"block {block.name!r} is repeated or not recorded; recorded: "
+                    f"{list(recorded)}"
+                )
+            named[block.name] = block
+        if role is not None:
+            needed = [
+                name
+                for name, block in recorded.items()
+                if block.entry["role"] == role and block.entry["first_step"] <= resolved
+            ]
+            missing = [name for name in needed if name not in named]
+            if missing:
+                raise ValueError(
+                    f"step {resolved} needs every {role} block recorded there; "
+                    f"missing {missing}"
+                )
+            named = {name: named[name] for name in needed}
+        # Find every row before rebuilding any: a late block fails first.
+        rows = {name: self._row(recorded[name], resolved) for name in named}
+        rebuilt = {}
+        for name, block in named.items():
+            entry = recorded[name].entry
+            grid = self._grid(entry["grid"])
+            observed = home if grid == home.grid else self._observed
+            reference = _read_only(_data_on_grid(cast(L1Data, observed), grid))
+            try:
+                returned = block.state_from_parameters(
+                    recorded[name].at(rows[name]), reference
+                )
+            except Exception as error:
+                error.add_note(f"while L2Data rebuilt {name!r} at step {resolved}")
+                raise
+            label = f"{name}.state_from_parameters"
+            state, on_home = _checked_state(
+                returned, label, name, entry["role"], grid, home
+            )
+            rebuilt[name] = (recorded[name].position, state, on_home)
+        return rebuilt
+
+    def states(self, step: int, blocks: Iterable["Block"]) -> dict[str, BlockState]:
+        """Each given block's state at `step`, as `wheel.ledger` holds it.
+
+        Templates are on the home grid and covariances on their block's grid.
+        """
+        return {
+            name: state for name, (_, state, _) in self._rebuild(step, blocks).items()
         }
-        for state in self._rebuild(resolved, needed).values():
-            if state.template is None:
-                continue
-            for name in channel_data:
-                channel_data[name] = channel_data[name] - state.template[name]
-        return _data_on_grid(
-            replace(observed, channel_data=channel_data), self.observation_grid
-        )
+
+    def covariance(self, step: int, blocks: Iterable["Block"]) -> AnyCovariance | None:
+        """The noise blocks' covariances at `step`, summed on the home grid.
+
+        As `wheel.covariance`. `blocks` must include every noise block recorded
+        at `step`; other blocks are ignored. None when there is none.
+        """
+        total = NoiseSum()
+        for index, _, on_home in self._rebuild(step, blocks, "noise").values():
+            total = total.with_covariance(index, on_home)
+        return total.total
+
+    def residual(self, step: int, blocks: Iterable["Block"]) -> L1Data:
+        """The observation minus every signal block's template at `step`.
+
+        On the observation grid, as `wheel.working_residual`. `blocks` must
+        include every signal block recorded at `step`; other blocks are ignored.
+        """
+        from enchilada.translation import _data_on_grid
+        from enchilada.wheel import _subtract
+
+        signals = SignalSum()
+        for index, state, _ in self._rebuild(step, blocks, "signal").values():
+            signals = signals.with_signal(index, state.template)
+        residual = _subtract(self._home_observation(), signals.total)
+        return _data_on_grid(residual, self.observation_grid)

@@ -1,16 +1,12 @@
 """A block's published template, covariance, and physical parameters."""
 
-from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal
+from typing import Any
 
 import numpy as np
 
 from enchilada.block_tridiagonal import AnyCovariance
-from enchilada.domains import Grid, WDMGrid, check_wdm_coefficients
-
-Role = Literal["signal", "noise"]
-ROLES: tuple[Role, ...] = ("signal", "noise")
+from enchilada.domains import WDMGrid, check_wdm_coefficients
 
 
 @dataclass(frozen=True, eq=False)
@@ -174,52 +170,4 @@ def check_on_grid(
             template,
             num_time_samples=num_time_samples,
             context_label=context_label,
-        )
-
-
-def _check_role(
-    state: BlockState,
-    role: Role,
-    *,
-    label: str,
-    name: str,
-    how: str = "declares",
-    note: str = "",
-) -> None:
-    """Refuse a state that carries a field its block's role forbids or lacks."""
-    if role == "signal":
-        if state.covariance is not None:
-            raise ValueError(
-                f"{label} returned a covariance but {name!r} {how} role 'signal'{note}"
-            )
-    elif state.template is not None:
-        raise ValueError(
-            f"{label} returned a template but {name!r} {how} role 'noise'{note}"
-        )
-    elif state.covariance is None:
-        raise ValueError(
-            f"{label} must return a covariance because {name!r} {how} role "
-            f"'noise'{note}"
-        )
-
-
-def _check_covariance(
-    covariance: AnyCovariance,
-    channel_names: Sequence[str],
-    grid: Grid,
-    *,
-    label: str,
-    note: str = "",
-) -> None:
-    """Refuse a covariance on other channels or another grid than its block's."""
-    if covariance.channel_names != tuple(channel_names):
-        raise ValueError(
-            f"{label} covariance channel_names {covariance.channel_names} do not "
-            f"match the data's {tuple(channel_names)}{note}"
-        )
-    if covariance.grid != grid:
-        raise ValueError(
-            f"{label} covariance is on grid {covariance.grid} but the block is "
-            f"registered on grid {grid}; publish the covariance on the grid of "
-            f"the data the block received{note}"
         )

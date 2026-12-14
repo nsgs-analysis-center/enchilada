@@ -530,5 +530,5 @@ def test_a_campaign_file_rebuilds_the_sum(observed, tmp_path):
         wheel.add(blocks[2])
         wheel.run(1)
         expected = dense(wheel.covariance)
-    recorded = L2Data.open(path)
+    recorded = L2Data.open(path, observed_data=observed)
     np.testing.assert_array_equal(dense(recorded.covariance(1, blocks)), expected)

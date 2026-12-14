@@ -1239,7 +1239,7 @@ class TestRecordingViews:
             wheel.add(block, data_domain=data_domain)
             before = wheel.observed_data
             with pytest.raises(ValueError, match="read-only"):
-                wheel.l2.states(0, [block])
+                wheel.l2_data.states(0, [block])
             for ch, values in before.channel_data.items():
                 np.testing.assert_array_equal(
                     wheel.observed_data.channel_data[ch], values
@@ -1256,7 +1256,7 @@ class TestRecordingViews:
             assert reader.num_steps == 1
             assert reader.home_grid == wheel.home_grid
             wheel.run(1)
-            assert wheel.l2.num_steps == 2
+            assert wheel.l2_data.num_steps == 2
 
 
 def test_output_path_is_required(observed):

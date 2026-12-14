@@ -47,7 +47,7 @@ assert_type(noise.copy(), Covariance)
 assert_type(transform(noise, "wdm", num_frequency_divisions=2), Covariance)
 assert_type(transform(BlockState(), "time"), BlockState)
 recorded = Wheel(r, num_frequency_divisions=2, output_path="campaign")
-live = recorded.l2
+live = recorded.l2_data
 assert_type(live.num_steps, int)
 assert_type(live.block_names, tuple[str, ...])
 assert_type(live.home_grid, Grid)
