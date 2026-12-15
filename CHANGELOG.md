@@ -254,6 +254,9 @@ All notable changes to enchilada are documented here. The format follows
 
 ### Fixed
 
+- `L1Data` stores `sample_rate_hz` as a float, as `Grid` does. A float32 rate
+  gave `transform` a float32 `dt` while the Wheel used float64, so the two
+  paths differed by about 3e-8.
 - `examples/create_block.ipynb` no longer tells readers to pass WDM
   observations to the Wheel, which refuses them.
 

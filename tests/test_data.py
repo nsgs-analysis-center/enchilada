@@ -220,9 +220,17 @@ class TestPostInitValidation:
         with pytest.raises(TypeError, match="sample_rate_hz must be a real number"):
             make_observed(rng, sample_rate_hz=sample_rate_hz)
 
-    def test_numpy_scalar_sample_rate_hz_accepted(self, rng):
-        data = make_observed(rng, sample_rate_hz=np.float32(0.5))
-        assert data.grid.sample_rate_hz == 0.5
+    def test_numpy_scalar_sample_rate_hz_is_stored_as_a_float(self, rng):
+        """A float32 rate once gave transform a float32 dt, while the Wheel's
+        Grid used float64: results on the two paths differed by about 3e-8."""
+        rate = np.float32(0.3)
+        data = make_observed(rng, sample_rate_hz=rate)
+        assert type(data.sample_rate_hz) is float
+        same = replace(data, sample_rate_hz=float(rate))
+        np.testing.assert_array_equal(
+            transform(data, "frequency").channel_data["A"],
+            transform(same, "frequency").channel_data["A"],
+        )
 
 
 class TestAliases:
