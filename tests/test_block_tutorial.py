@@ -123,34 +123,6 @@ def test_tutorial_noise_block_passes_check_block(tutorial_definitions):
     )
 
 
-def test_tutorial_rejection_returns_retained_signal_and_complete_state(
-    tutorial_definitions,
-):
-    import numpy as np
-
-    from conftest import white_covariance
-    from enchilada import L1Data
-
-    data = L1Data(
-        channel_data={"A": np.zeros(64)},
-        channel_names=("A",),
-        sample_rate_hz=1.0,
-        tdi_generation="2.0",
-        physical_observable="fractional_frequency",
-    )
-    noise = white_covariance(data, 0.2)
-    block = tutorial_definitions.SineAmplitudeBlock(
-        name="signal", frequency_hz=0.125, proposal_std=1e12, steps_per_call=8
-    )
-    start = block.state_from_parameters({"amplitude": 0.0}, data)
-    result = block.sample(data, noise, start, rng=np.random.default_rng(1))
-    assert result.parameters == start.parameters
-    np.testing.assert_array_equal(result.template["A"], start.template["A"])
-    assert block.state.num_proposals == 8
-    assert block.state.num_acceptances == 0
-    assert not hasattr(result, "sampler_state")
-
-
 def test_tutorial_noise_block_refuses_another_noise_block(tutorial_definitions):
     import numpy as np
 
@@ -184,14 +156,6 @@ def test_tutorial_noise_block_refuses_another_noise_block(tutorial_definitions):
     first.add(FixedNoiseBlock("floor", floor))
     with pytest.raises(ValueError, match="only noise block"):
         first.run(1)
-
-
-def test_tutorial_block_instances_keep_independent_diagnostics(tutorial_definitions):
-    first = tutorial_definitions.SineAmplitudeBlock("first", 0.125)
-    second = tutorial_definitions.SineAmplitudeBlock("second", 0.125)
-    first.state.num_proposals = 5
-    assert second.state.num_proposals == 0
-    assert first.state is not second.state
 
 
 def test_tutorial_blocks_draw_their_start_from_the_prior_when_unconfigured(

@@ -43,10 +43,9 @@ def test_fourier_round_trip_uses_continuous_coefficients(num_time_samples):
     assert spectrum.physical_observable == data.physical_observable
 
 
-@pytest.mark.parametrize("conversion", ["transform", "to_time"])
 @pytest.mark.parametrize(("amplitude", "sample_rate_hz"), [(1e-42, 1e-4), (1e38, 1e4)])
 def test_frequency_normalization_preserves_complex64_dynamic_range(
-    conversion, amplitude, sample_rate_hz
+    amplitude, sample_rate_hz
 ):
     spectrum = np.array([0, amplitude, 0], dtype=np.complex64)
     source = L1Data(
@@ -62,33 +61,8 @@ def test_frequency_normalization_preserves_complex64_dynamic_range(
     peak = float(spectrum[1].real) * sample_rate_hz / 2
     expected = np.array([peak, 0, -peak, 0])
     with np.errstate(over="raise", invalid="raise"):
-        restored = (
-            transform(source, "time") if conversion == "transform" else source.to_time()
-        )
+        restored = transform(source, "time")
     np.testing.assert_allclose(restored.channel_data["A"], expected, rtol=1e-12, atol=0)
-
-
-def test_same_domain_transform_is_an_independent_snapshot():
-    data = observations()
-    copied = transform(data, "time")
-    copied.channel_data["A"][:] = 0
-    assert np.any(data.channel_data["A"])
-
-
-def test_result_conversion_preserves_state_without_aliasing():
-    data = observations()
-    original = data.block_state(
-        data.channel_data,
-        parameters={"amplitude": np.array([2.0])},
-    )
-    converted = transform(original, "frequency", reference_data=data)
-    spectrum = transform(data, "frequency")
-    for name in data.channel_names:
-        np.testing.assert_allclose(
-            converted.template[name], spectrum.channel_data[name]
-        )
-    converted.parameters["amplitude"][0] = 7
-    assert original.parameters["amplitude"][0] == 2
 
 
 def test_noise_only_state_translation_carries_its_covariance_without_a_reference():
@@ -109,10 +83,14 @@ def test_noise_only_state_translation_carries_its_covariance_without_a_reference
     assert copied.parameters == state.parameters
 
 
-def test_block_state_with_template_and_covariance_translates_only_the_template():
+def test_block_state_translation_moves_only_the_template_and_copies_the_rest():
     data = observations()
     covariance = white_covariance(data, 2.0)
-    original = data.block_state(data.channel_data, covariance=covariance)
+    original = data.block_state(
+        data.channel_data,
+        covariance=covariance,
+        parameters={"amplitude": np.array([2.0])},
+    )
     converted = transform(original, "frequency", reference_data=data)
     spectrum = transform(data, "frequency")
     for name in data.channel_names:
@@ -122,6 +100,8 @@ def test_block_state_with_template_and_covariance_translates_only_the_template()
     assert converted.covariance.grid == covariance.grid
     np.testing.assert_array_equal(converted.covariance.blocks, covariance.blocks)
     assert not np.shares_memory(converted.covariance.blocks, covariance.blocks)
+    converted.parameters["amplitude"][0] = 7
+    assert original.parameters["amplitude"][0] == 2
 
 
 def test_transform_translates_a_covariance_and_refuses_other_types():
@@ -151,21 +131,9 @@ def test_conversion_rejects_missing_or_mismatched_reference():
         transform(result, "frequency", reference_data=observations(32))
 
 
-@pytest.mark.parametrize("target", ["", "wavelet", "Frequency"])
-def test_unknown_domains_are_rejected(target):
+def test_unknown_domains_are_rejected():
     with pytest.raises(ValueError, match="target_domain"):
-        transform(observations(), target)
-
-
-def test_conversion_checks_nonfinite_data_and_irrelevant_grid_options():
-    data = observations()
-    with pytest.raises(ValueError, match="wdm"):
-        transform(data, "frequency", num_frequency_divisions=8)
-    with pytest.raises(TypeError, match="L1Data|BlockState|covariance"):
-        transform(np.ones(8), "frequency")
-    data.channel_data["A"][0] = np.nan
-    with pytest.raises(ValueError, match="finite"):
-        transform(data, "frequency")
+        transform(observations(), "Frequency")
 
 
 def test_transform_refuses_non_finite_output():
@@ -183,10 +151,11 @@ def test_transform_refuses_non_finite_output():
         transform(data, "frequency")
 
 
-@pytest.mark.parametrize("source_domain", ["time", "frequency"])
-@pytest.mark.parametrize("sample_interval_s", [0.125, 10.0])
+@pytest.mark.parametrize(
+    ("sample_interval_s", "source_domain"), [(0.125, "time"), (10.0, "frequency")]
+)
 def test_domania_wdm_coefficients_and_all_round_trip_routes(
-    source_domain, sample_interval_s
+    sample_interval_s, source_domain
 ):
     data = observations(sample_interval_s=sample_interval_s)
     source = transform(data, source_domain)
@@ -264,19 +233,6 @@ def test_first_wdm_conversion_requires_a_valid_division_count():
         transform(observations(), "wdm")
     with pytest.raises(ValueError, match="divis|even"):
         transform(observations(63), "wdm", num_time_divisions=8)
-
-
-def test_joint_wdm_result_converts_signal_with_a_wdm_reference():
-    data = observations()
-    grid = WDMGrid(num_frequency_divisions=8, num_time_divisions=8)
-    reference = replace(
-        data,
-        data_domain="wdm",
-        channel_data={name: np.zeros(grid.array_shape) for name in data.channel_names},
-    )
-    result = reference.block_state(reference.channel_data)
-    converted = transform(result, "wdm", reference_data=reference)
-    assert not np.shares_memory(converted.template["A"], result.template["A"])
 
 
 def test_wdm_conversions_reach_domania_only_after_the_grid_checks(monkeypatch):

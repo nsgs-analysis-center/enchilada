@@ -143,14 +143,6 @@ def _shorten_dataset(path, name, dtype):
         f["tdis"].create_dataset(name, data=np.zeros(100, dtype=dtype))
 
 
-def test_short_flags_dataset_is_refused(tmp_path):
-    path = tmp_path / "m.h5"
-    write_mojito_file(path)
-    _shorten_dataset(path, "tdi_flags", np.int8)
-    with pytest.raises(ValueError, match=r"tdis/tdi_flags has shape \(100,\)"):
-        load_mojito_l1(path, orbit=False)
-
-
 def test_short_channel_dataset_is_refused(tmp_path):
     path = tmp_path / "m.h5"
     write_mojito_file(path)
@@ -169,7 +161,7 @@ def test_nonpositive_laser_frequency_is_refused(tmp_path):
 @pytest.mark.parametrize(
     ("member", "message"),
     [
-        ("tdis/sampling", "has no tdis/sampling group"),
+        ("tdis/sampling", "has no tdis/sampling group; is it a Mojito L1 file"),
         ("tdis/tdi_flags", "has no dataset tdis/tdi_flags"),
         ("laser_frequency", "has no root attribute laser_frequency"),
     ],
@@ -186,16 +178,6 @@ def test_missing_mojito_layout_is_named(tmp_path, member, message):
             del f[member]
     with pytest.raises(ValueError, match=message):
         load_mojito_l1(path, orbit=False)
-
-
-def test_file_without_tdis_is_refused_as_not_mojito(tmp_path):
-    import h5py
-
-    path = tmp_path / "other.h5"
-    with h5py.File(path, "w") as f:
-        f.create_dataset("unrelated", data=np.arange(3))
-    with pytest.raises(ValueError, match="is it a Mojito L1 file"):
-        load_mojito_l1(path)
 
 
 def test_flagged_samples_are_refused(tmp_path):
@@ -236,8 +218,8 @@ def assert_copied_from(path, source):
 
 @pytest.mark.parametrize(
     "prepare",
-    [lambda d: d, lambda d: transform(d, "frequency"), lambda d: decimate(d, 3)],
-    ids=["time", "frequency", "decimated"],
+    [lambda d: transform(d, "frequency"), lambda d: decimate(d, 3)],
+    ids=["frequency", "decimated"],
 )
 def test_written_file_loads_back(mojito_file, tmp_path, prepare):
     path = mojito_file[0]

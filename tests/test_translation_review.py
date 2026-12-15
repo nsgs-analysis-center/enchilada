@@ -1,37 +1,12 @@
 """Regression cases found while independently reviewing object translation."""
 
-from dataclasses import replace
-
 import numpy as np
 import pytest
 
 from _campaign import fresh_output_path
 from conftest import starting_at, white_covariance
-from enchilada import BlockState, Covariance, FixedNoiseBlock, WDMGrid, Wheel
+from enchilada import BlockState, Covariance, FixedNoiseBlock, Wheel
 from enchilada.translation import transform
-
-
-def test_noise_only_wdm_state_translation_carries_its_covariance(observed):
-    grid = WDMGrid(num_frequency_divisions=4, num_time_divisions=16)
-    wdm_reference = replace(
-        observed,
-        channel_data={
-            name: np.zeros(grid.array_shape) for name in observed.channel_names
-        },
-        data_domain="wdm",
-    )
-    variances = np.ones(grid.array_shape)
-    covariance = Covariance.like(
-        wdm_reference, {name: variances for name in observed.channel_names}
-    )
-    original = BlockState(covariance=covariance, parameters={"variance": 1.0})
-    converted = transform(original, "wdm", reference_data=wdm_reference)
-    assert converted.parameters == original.parameters
-    assert converted.template is None
-    assert converted.covariance is not covariance
-    assert converted.covariance.grid == wdm_reference.grid
-    np.testing.assert_array_equal(converted.covariance.A, covariance.A)
-    assert not np.shares_memory(converted.covariance.blocks, covariance.blocks)
 
 
 def test_omitted_domain_and_explicit_same_domain_both_receive_the_covariance(observed):

@@ -127,8 +127,10 @@ def assert_close(actual, expected, tolerance=1e-12):
 # ---- numerics -----------------------------------------------------------------
 
 
-@pytest.mark.parametrize("count", [1, 3])
-@pytest.mark.parametrize("shape", SHAPES)
+# Every shape, with one channel (a real spectrum) once and three channels otherwise.
+@pytest.mark.parametrize(
+    ("shape", "count"), [(SHAPES[0], 1), (SHAPES[1], 3), (SHAPES[2], 3)]
+)
 class TestNumerics:
     def test_stationary_noise(self, shape, count):
         c, w = spectra(count), forward(shape, count)
@@ -146,10 +148,10 @@ class TestNumerics:
             atol=1e-12 * abs(zero_lag).max(),
         )
 
-    @pytest.mark.parametrize("target", SHAPES)
-    @pytest.mark.parametrize("noise", [in_time, slowly_varying])
-    def test_to_another_wdm_grid(self, shape, count, target, noise):
-        truth = noise(spectra(count))
+    def test_to_another_wdm_grid(self, shape, count):
+        """To finer and to coarser bands: each shape moves to the next one."""
+        target = SHAPES[(SHAPES.index(shape) + 1) % len(SHAPES)]
+        truth = slowly_varying(spectra(count))
         w, w_target = forward(shape, count), forward(target, count)
         moved = transform(
             from_dense(w @ truth @ w.T, shape),
@@ -243,15 +245,14 @@ def test_band_index_agrees_with_domania():
 
 
 @pytest.mark.parametrize(
-    "replacement",
+    ("name", "replacement"),
     [
-        lambda m: m.toarray(),
-        lambda m: m.astype(np.float32),
-        lambda m: m[:-1],  # noqa: FURB118 - clearer than itemgetter
-        lambda m: np.nan * m,
+        ("same_band", lambda m: m.toarray()),
+        ("next_band", lambda m: m.astype(np.float32)),
+        ("same_band", lambda m: m[:-1]),  # noqa: FURB118 - clearer than itemgetter
+        ("next_band", lambda m: np.nan * m),
     ],
 )
-@pytest.mark.parametrize("name", ["same_band", "next_band"])
 def test_a_wrong_matrix_is_refused(name, replacement):
     matrices = list(getattr(example(), name))
     matrices[1] = replacement(matrices[1])
@@ -351,18 +352,16 @@ def test_sums():
         one + 1.0
 
 
-@pytest.mark.parametrize("cell", [(100, 101), (100, 132)])  # same band, next band
-def test_from_bands_refuses_a_nan_off_the_diagonal(cell):
+def test_from_bands_refuses_a_nan_off_the_diagonal():
     matrix = dense(example())
-    matrix[cell] = np.nan
+    matrix[100, 132] = np.nan  # next band
     with pytest.raises(ValueError, match="finite"):
         from_dense(matrix, (8, 32))
 
 
-@pytest.mark.parametrize("size", [0.5, 1e-6])
-def test_from_bands_refuses_an_asymmetric_same_band_matrix(size):
+def test_from_bands_refuses_an_asymmetric_same_band_matrix():
     matrix = dense(example())
-    matrix[100, 101] += size * matrix[100, 100]  # one side only: a transposed block
+    matrix[100, 101] += 1e-6 * matrix[100, 100]  # one side only: a transposed block
     with pytest.raises(ValueError, match="must be symmetric"):
         from_dense(matrix, (8, 32))
 

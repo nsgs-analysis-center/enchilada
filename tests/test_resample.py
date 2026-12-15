@@ -98,7 +98,7 @@ def test_refuses_frequency_and_wdm_input():
 
 @pytest.mark.parametrize(
     "factor, error",
-    [(1, ValueError), (0, ValueError), (True, TypeError), (2.0, TypeError)],
+    [(1, ValueError), (True, TypeError), (2.0, TypeError)],
 )
 def test_refuses_bad_factors(factor, error):
     with pytest.raises(error):

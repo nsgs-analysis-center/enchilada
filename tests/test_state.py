@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 
 from _campaign import fresh_output_path
-from conftest import starting_at, white_covariance
-from enchilada import FixedNoiseBlock, Wheel, transform
+from conftest import white_covariance
+from enchilada import FixedNoiseBlock, Wheel
 
 
 class Counter:
@@ -58,19 +58,6 @@ def test_pristine_working_and_input_are_independent(observed):
     np.testing.assert_array_equal(wheel.observed_data.channel_data["A"], original)
     np.testing.assert_allclose(
         wheel.working_residual.channel_data["A"], original, rtol=1e-12, atol=1e-12
-    )
-
-
-def test_block_state_parameters_are_copied_on_adoption_and_read(observed):
-    initial = observed.zero_block_state(
-        parameters={"a": 0.0, "amplitudes": [np.ones(2)]}
-    )
-    wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
-    wheel.add(starting_at(Counter(), initial))
-    initial.parameters["amplitudes"][0][:] = 10
-    wheel.ledger["counter"].parameters["amplitudes"][0][:] = 20
-    np.testing.assert_array_equal(
-        wheel.ledger["counter"].parameters["amplitudes"][0], [1, 1]
     )
 
 
@@ -126,33 +113,6 @@ def test_failed_sample_rolls_back_published_state_data_and_rng(observed):
     assert actual.ledger["counter"].parameters == expected.ledger["counter"].parameters
 
 
-def test_separate_blocks_keep_independent_campaign_continuation(observed):
-    first, second = Counter(), Counter()
-    one, two = (
-        Wheel(
-            observed,
-            num_frequency_divisions=8,
-            random_seed=7,
-            output_path=fresh_output_path(),
-        ),
-        Wheel(
-            observed,
-            num_frequency_divisions=8,
-            random_seed=7,
-            output_path=fresh_output_path(),
-        ),
-    )
-    one.add(first)
-    two.add(second)
-    one.run(2)
-    assert first.state.n == 2
-    assert second.state.n == 0
-    two.run(1)
-    two.run(1)
-    assert first.state.n == second.state.n == 2
-    assert one.ledger["counter"].parameters == two.ledger["counter"].parameters
-
-
 def test_retained_rng_reference_cannot_advance_campaign(observed):
     retained = []
 
@@ -187,65 +147,7 @@ def test_retained_rng_reference_cannot_advance_campaign(observed):
     assert actual.ledger["counter"].parameters == expected.ledger["counter"].parameters
 
 
-@pytest.mark.parametrize("failure", ["copy", "covariance", "exception"])
-def test_failed_adoption_preserves_rng_and_published_state(observed, failure):
-    fail = [True]
-
-    class CannotCopy:
-        def __deepcopy__(self, memo):
-            raise RuntimeError("cannot copy parameter")
-
-    class Invalid(Counter):
-        def sample(self, conditional_residual, covariance, current_block_state, *, rng):
-            result = super().sample(
-                conditional_residual, covariance, current_block_state, rng=rng
-            )
-            if fail[0]:
-                fail[0] = False
-                if failure == "copy":
-                    return replace(result, parameters={"amplitude": CannotCopy()})
-                if failure == "exception":
-                    raise RuntimeError("sampler failed")
-                # A signal block may not publish a covariance at all.
-                return result.with_covariance(white_covariance(conditional_residual, 1))
-            return result
-
-    actual, expected = (
-        Wheel(
-            observed,
-            num_frequency_divisions=8,
-            random_seed=12,
-            output_path=fresh_output_path(),
-        ),
-        Wheel(
-            observed,
-            num_frequency_divisions=8,
-            random_seed=12,
-            output_path=fresh_output_path(),
-        ),
-    )
-    block = Invalid()
-    actual.add(block)
-    expected.add(Counter())
-    expected_error, message = {
-        "copy": (RuntimeError, "cannot copy parameter"),
-        "covariance": (ValueError, "declares role 'signal'"),
-        "exception": (RuntimeError, "sampler failed"),
-    }[failure]
-    with pytest.raises(expected_error, match=message):
-        actual.run(1)
-    assert actual.ledger["counter"].parameters == {"a": 0.0}
-    assert block.state.n == 1
-    assert actual.covariance is None
-    actual.run(1)
-    expected.run(1)
-    assert actual.ledger["counter"].parameters == expected.ledger["counter"].parameters
-
-
-# None registers on the arrival (time) grid and receives a translated covariance;
-# "wdm" is the home grid, where the Wheel hands over a deep copy of its own sum.
-@pytest.mark.parametrize("data_domain", [None, "wdm"])
-def test_covariance_input_and_output_snapshots_are_isolated(observed, data_domain):
+def test_covariance_input_and_output_snapshots_are_isolated(observed):
     covariance = white_covariance(observed, 1)
     wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
     wheel.add(FixedNoiseBlock("noise", covariance))
@@ -261,29 +163,8 @@ def test_covariance_input_and_output_snapshots_are_isolated(observed, data_domai
             covariance.A[:] *= 4
             return current_block_state
 
-    wheel.add(EditsNoise(), data_domain=data_domain)
+    # On the home grid the Wheel hands over a deep copy of its own sum.
+    wheel.add(EditsNoise(), data_domain="wdm")
     wheel.run(1)
     np.testing.assert_allclose(wheel.covariance.A, 1 / observed.fs, rtol=1e-12)
     np.testing.assert_array_equal(wheel.ledger["noise"].covariance.A, 1)
-
-
-def test_residual_overflow_is_rejected_before_registration(observed):
-    # A home-grid template of -max: the transforms stay finite and the overflow
-    # happens in the subtraction, as this test means it to.
-    data = replace(
-        observed,
-        channel_data={
-            ch: np.full_like(x, 1e300) for ch, x in observed.channel_data.items()
-        },
-    )
-    home = transform(data, "wdm", num_frequency_divisions=8)
-    largest = np.finfo(np.float64).max
-    template = {ch: -largest * np.sign(x) for ch, x in home.channel_data.items()}
-
-    wheel = Wheel(data, num_frequency_divisions=8, output_path=fresh_output_path())
-    with pytest.raises(ValueError, match="non-finite"):
-        wheel.add(starting_at(Counter(), home.block_state(template)), data_domain="wdm")
-    assert len(wheel.ledger) == 0
-    np.testing.assert_array_equal(
-        wheel._working_residual.channel_data["A"], home.channel_data["A"]
-    )

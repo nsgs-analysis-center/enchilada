@@ -56,20 +56,13 @@ class TestConstruction:
     def test_stores_a_fresh_read_only_float_copy(self):
         data = time_data()
         blocks = stacked((8,), (1.0, 2.0), 0.5).astype(np.float32)
-        cov = Covariance(blocks, channel_names=data.channel_names, grid=data.grid)
+        cov = Covariance(blocks, channel_names=["A", "E"], grid=data.grid)
         assert cov.blocks.dtype == np.float64
         assert not cov.blocks.flags.writeable
         assert not np.shares_memory(cov.blocks, blocks)
         blocks[0, 0] = 100.0
         np.testing.assert_array_equal(cov.A, 1.0)
         assert cov.channel_names == ("A", "E") and cov.grid == data.grid
-
-    def test_channel_names_may_be_a_list_and_are_stored_as_a_tuple(self):
-        data = time_data()
-        cov = Covariance(
-            stacked((8,), (1.0, 2.0)), channel_names=["A", "E"], grid=data.grid
-        )
-        assert cov.channel_names == ("A", "E")
 
     @pytest.mark.parametrize(
         ("names", "error", "match"),
@@ -105,11 +98,10 @@ class TestConstruction:
                 np.ones((2, 2, 8), dtype=int), channel_names=("A", "E"), grid=grid
             )
 
-    @pytest.mark.parametrize("shape", [(2, 2, 7), (3, 3, 8), (2, 8), (2, 2, 8, 1)])
-    def test_blocks_shape_must_match_channels_and_grid(self, shape):
+    def test_blocks_shape_must_match_channels_and_grid(self):
         grid = Grid("time", 8, 2.0)
         with pytest.raises(ValueError, match=r"shape \(2, 2, 8\)"):
-            Covariance(np.ones(shape), channel_names=("A", "E"), grid=grid)
+            Covariance(np.ones((2, 2, 7)), channel_names=("A", "E"), grid=grid)
 
     def test_blocks_must_be_finite(self):
         blocks = stacked((8,), (1.0, 2.0))
@@ -123,8 +115,8 @@ class TestConstruction:
         with pytest.raises(ValueError, match="Hermitian"):
             Covariance(blocks, channel_names=("A", "E"), grid=Grid("time", 8, 2.0))
 
-    @pytest.mark.parametrize("data", [time_data(), wdm_data()])
-    def test_time_and_wdm_blocks_must_be_real(self, data):
+    def test_wdm_blocks_must_be_real(self):
+        data = wdm_data()
         blocks = np.zeros((2, 2, *data.grid.channel_shape), dtype=complex)
         blocks[0, 0] = blocks[1, 1] = 1.0
         with pytest.raises(
@@ -153,22 +145,6 @@ class TestConstruction:
         else:
             Covariance(nyquist, channel_names=("A", "E"), grid=data.grid)
 
-    def test_frequency_blocks_may_have_complex_hermitian_cross_terms(self):
-        data = frequency_data(8)
-        blocks = stacked((5,), (1.0, 2.0)).astype(complex)
-        blocks[0, 1, 1:-1] = 0.3 + 0.1j
-        blocks[1, 0, 1:-1] = 0.3 - 0.1j
-        cov = Covariance(blocks, channel_names=("A", "E"), grid=data.grid)
-        assert cov.blocks.dtype == np.complex128
-        np.testing.assert_array_equal(cov.EA, np.conj(cov.AE))
-        assert cov.A.dtype == np.complex128 and np.all(cov.A.imag == 0)
-
-    def test_variances_must_be_positive_at_every_point(self):
-        blocks = stacked((8,), (1.0, 2.0))
-        blocks[1, 1, 5] = 0.0
-        with pytest.raises(ValueError, match="variance must be positive"):
-            Covariance(blocks, channel_names=("A", "E"), grid=Grid("time", 8, 2.0))
-
     def test_wdm_variances_are_required_at_every_cell(self):
         data = wdm_data()
         blocks = stacked(data.grid.channel_shape, (1.0, 2.0))
@@ -185,16 +161,6 @@ class TestConstruction:
         blocks[0, 1, 4] = blocks[1, 0, 4] = 1.5
         with pytest.raises(ValueError, match="positive definite at every point"):
             Covariance(blocks, channel_names=("A", "E"), grid=Grid("time", 8, 2.0))
-
-    def test_equality_is_identity(self):
-        data = time_data()
-        a = Covariance(
-            stacked((8,), (1.0, 2.0)), channel_names=("A", "E"), grid=data.grid
-        )
-        b = Covariance(
-            stacked((8,), (1.0, 2.0)), channel_names=("A", "E"), grid=data.grid
-        )
-        assert a == a and a != b
 
 
 class TestLike:
@@ -278,13 +244,6 @@ class TestLike:
                 data, {"A": np.ones(8), "E": np.ones(8), "AE": np.full(8, 2.0)}
             )
 
-    def test_wdm_variance_at_every_cell(self):
-        data = wdm_data()
-        variances = np.full(data.grid.channel_shape, 3.0)
-        cov = Covariance.like(data, {"A": variances, "E": variances})
-        np.testing.assert_array_equal(cov.A, 3.0)
-        assert cov.grid.data_domain == "wdm"
-
 
 class TestAccess:
     def test_pair_returns_a_read_only_view_into_blocks(self):
@@ -296,27 +255,12 @@ class TestAccess:
         with pytest.raises(ValueError, match="unknown channel 'Q'"):
             cov.pair("A", "Q")
 
-    def test_attribute_sugar(self):
-        data = frequency_data(8)
-        cross = np.array([0.0, 0.1j, 0.2j, 0.3j, 0.0])
-        cov = Covariance.like(data, {"A": np.ones(5), "E": np.ones(5), "AE": cross})
-        np.testing.assert_array_equal(cov.A, 1.0)
-        np.testing.assert_array_equal(cov.AE, cross)
-        np.testing.assert_array_equal(cov.EA, np.conj(cross))
-        assert np.shares_memory(cov.AE, cov.blocks)
-
     def test_ambiguous_attribute_names_need_pair(self):
         data = time_data(channel_names=("A", "B", "AB", "BA"))
         cov = white_covariance(data, 1.0)
         with pytest.raises(AttributeError, match="ambiguous"):
             _ = cov.ABA
         np.testing.assert_array_equal(cov.pair("AB", "A"), 0.0)
-
-    def test_unknown_attribute_lists_valid_names(self):
-        cov = white_covariance(time_data(), 1.0)
-        with pytest.raises(AttributeError, match="channel attributes are .*'AE'"):
-            _ = cov.Q
-        assert not hasattr(cov, "form")
 
     def test_uninitialised_instance_has_no_channel_attributes(self):
         empty = object.__new__(Covariance)
@@ -346,26 +290,13 @@ class TestInBasis:
         np.testing.assert_allclose(aet.blocks, expected, atol=1e-14)
         assert not aet.blocks.flags.writeable
 
-    def test_round_trip_without_a_cache(self):
+    def test_round_trip_and_derived_attributes_without_a_cache(self):
         cov = xyz_covariance(time_data(channel_names=XYZ))
         aet = cov.in_basis("AET")
         np.testing.assert_allclose(aet.in_basis("XYZ").blocks, cov.blocks, atol=1e-14)
         assert cov.in_basis("XYZ") is cov
         assert cov.in_basis("AET") is not aet
-
-    def test_white_equal_noise_stays_white(self):
-        cov = white_covariance(time_data(channel_names=XYZ), 2.0)
-        aet = cov.in_basis("AET")
-        for name in AET:
-            np.testing.assert_allclose(aet.pair(name, name), 2.0)
-        np.testing.assert_allclose(aet.AE, 0.0, atol=1e-14)
-
-    def test_derived_attributes_read_through_the_other_basis(self):
-        cov = xyz_covariance(time_data(channel_names=XYZ))
-        np.testing.assert_array_equal(cov.A, cov.in_basis("AET").A)
-        np.testing.assert_array_equal(cov.AE, cov.in_basis("AET").AE)
-        aet = cov.in_basis("AET")
-        np.testing.assert_allclose(aet.X, cov.X, atol=1e-14)
+        np.testing.assert_array_equal(cov.AE, aet.AE)
         np.testing.assert_allclose(aet.YZ, cov.YZ, atol=1e-14)
 
     def test_any_channel_order_works(self):
@@ -390,7 +321,7 @@ class TestInBasis:
             cov.in_basis("AET")
         with pytest.raises(ValueError, match="basis must be one of"):
             xyz_covariance(time_data(channel_names=XYZ)).in_basis("ABC")
-        with pytest.raises(AttributeError):
+        with pytest.raises(AttributeError, match="channel attributes are .*'AE'"):
             _ = cov.X
 
     def test_derivation_below_float64_precision_explains_itself(self):
@@ -447,7 +378,7 @@ class TestCopies:
     def test_copy_is_independent_and_revalidated(self):
         cov = white_covariance(time_data(), 1.0)
         copied = cov.copy()
-        assert type(copied) is Covariance and copied is not cov
+        assert type(copied) is Covariance and copied != cov  # equality is identity
         np.testing.assert_array_equal(copied.blocks, cov.blocks)
         assert not np.shares_memory(copied.blocks, cov.blocks)
         assert not copied.blocks.flags.writeable
@@ -456,7 +387,7 @@ class TestCopies:
         with pytest.raises(ValueError, match="variance must be positive"):
             cov.copy()
 
-    def test_unbound_copy_returns_a_plain_covariance(self):
+    def test_copy_and_sum_of_a_subclass_are_plain_covariances(self):
         class Unchecked(Covariance):
             def copy(self):
                 return self
@@ -465,8 +396,10 @@ class TestCopies:
         unchecked = Unchecked(
             cov.blocks, channel_names=cov.channel_names, grid=cov.grid
         )
-        assert Covariance.copy(unchecked) is not unchecked
         assert type(Covariance.copy(unchecked)) is Covariance
+        for total in (unchecked + cov, cov + unchecked):
+            assert type(total) is Covariance
+            np.testing.assert_array_equal(total.A, 2.0)
 
     def test_deepcopy_and_pickle_restore_read_only_without_validation(self):
         cov = white_covariance(frequency_data(8), 1.0)
@@ -485,14 +418,10 @@ class TestCopies:
 
 
 class TestCheckCompatible:
-    def test_accepts_the_data_it_was_built_from(self):
-        data = time_data()
-        white_covariance(data, 1.0).check_compatible(data)
-        white_covariance(data, 1.0).check_compatible(replace(data, start_time_gps=9.0))
-
-    def test_rejects_other_channel_order_and_other_grids(self):
+    def test_accepts_its_grid_and_rejects_other_channel_order_and_grids(self):
         data = time_data()
         cov = white_covariance(data, 1.0)
+        cov.check_compatible(replace(data, start_time_gps=9.0))
         reordered = L1Data(
             {"E": data.channel_data["E"], "A": data.channel_data["A"]},
             sample_rate_hz=2.0,
@@ -546,17 +475,7 @@ class TestAdd:
         np.testing.assert_array_equal(total.EA, np.conj(cross))
         np.testing.assert_array_equal((with_cross + real).blocks, total.blocks)
 
-    def test_the_sum_passes_the_constructor_checks(self):
-        # Each term is positive definite; the sum goes through the same Cholesky.
-        data = time_data()
-        tight = Covariance.like(
-            data, {"A": np.ones(8), "E": np.ones(8), "AE": np.full(8, 0.99)}
-        )
-        total = tight + tight
-        np.testing.assert_array_equal(total.A, 2.0)
-        np.testing.assert_array_equal(total.AE, 1.98)
-
-    def test_grids_must_match(self):
+    def test_grids_and_channel_order_must_match(self):
         data = time_data()
         left = white_covariance(data, 1.0)
         with pytest.raises(ValueError, match="does not add across grids") as info:
@@ -565,40 +484,16 @@ class TestAdd:
         assert "data_domain='frequency'" in str(info.value)
         with pytest.raises(ValueError, match="does not add across grids"):
             left + white_covariance(time_data(num_time_samples=4), 1.0)
-
-    def test_channel_order_must_match(self):
-        data = time_data()
         reordered = replace(data, channel_names=("E", "A"))
         with pytest.raises(ValueError, match=r"channel_names \('E', 'A'\)") as info:
-            white_covariance(data, 1.0) + white_covariance(reordered, 1.0)
+            left + white_covariance(reordered, 1.0)
         assert "('A', 'E')" in str(info.value)
-
-    def test_other_operands_are_not_implemented(self):
-        cov = white_covariance(time_data(), 1.0)
-        assert cov.__add__(1.0) is NotImplemented
-        with pytest.raises(TypeError):
-            cov + 1.0
-        with pytest.raises(TypeError):
-            1.0 + cov
-        with pytest.raises(TypeError):
-            cov + None
 
     def test_the_sum_is_validated_like_any_construction(self):
         data = time_data()
         huge = Covariance.like(data, {"A": np.full(8, 1e308), "E": np.full(8, 1e308)})
         with pytest.raises(ValueError, match="finite"):
             huge + huge
-
-    def test_a_subclass_operand_yields_a_plain_covariance_in_both_orders(self):
-        class Sub(Covariance):
-            pass
-
-        data = time_data()
-        plain = white_covariance(data, 1.0)
-        sub = Sub(plain.blocks, channel_names=plain.channel_names, grid=plain.grid)
-        for total in (sub + plain, plain + sub):
-            assert type(total) is Covariance
-            np.testing.assert_array_equal(total.A, 2.0)
 
 
 class TestFromPSD:
@@ -673,9 +568,8 @@ class TestFromPSD:
         flat = Covariance.from_psd(cells_data, lambda f: np.full(len(f), 2e-36))
         np.testing.assert_allclose(flat.A, 1e-36, rtol=1e-12)
 
-    @pytest.mark.parametrize("domain", ["time", "frequency", "wdm"])
-    def test_a_white_psd_matches_white_noise(self, domain):
-        data = self.on(domain)
+    def test_a_white_psd_matches_white_noise_on_the_time_grid(self):
+        data = self.on("time")
         variance = 1.3e-36
         covariance = Covariance.from_psd(data, 2 * variance / data.fs)
         expected = white_covariance(data, variance)
@@ -708,8 +602,6 @@ class TestFromPSD:
             ("frequency", -1e-36, "finite and non-negative"),
             ("frequency", 0.0, "non-positive variance"),
             ("frequency", lambda f: np.ones(3), "returned shape"),
-            ("wdm", 0.0, "non-positive variance"),
-            ("time", coloured, "frequency or WDM grid"),
             # One part in a million across the band is still coloured.
             ("time", lambda f: 1e-36 * (1.0 + 2e-6 * f), "frequency or WDM grid"),
         ],

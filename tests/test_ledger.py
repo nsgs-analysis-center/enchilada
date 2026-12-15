@@ -23,24 +23,15 @@ class AmplitudeUpdate:
         return current_block_state
 
 
-def test_ledger_identity_is_reflexive_and_snapshots_are_stable(observed):
-    wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
-    wheel.add(AmplitudeUpdate())
-    assert wheel.ledger == wheel.ledger
-    snapshot = wheel.ledger.snapshot()
-    entry = snapshot["amplitudes"]
-    assert ("amplitudes", entry) in snapshot.items()
-    wheel.run(1)
-    np.testing.assert_array_equal(entry.parameters["amplitudes"], [1])
-    entry.parameters["amplitudes"][:] = 100
-    snapshot.clear()
-    np.testing.assert_array_equal(
-        wheel.ledger["amplitudes"].parameters["amplitudes"], [2]
-    )
-
-
-def test_empty_and_populated_snapshot_names_follow_registration(observed):
+def test_snapshots_and_reads_are_independent_copies(observed):
     wheel = Wheel(observed, num_frequency_divisions=8, output_path=fresh_output_path())
     assert wheel.ledger.snapshot() == {}
     wheel.add(AmplitudeUpdate())
-    assert list(wheel.ledger.snapshot()) == list(wheel.ledger) == ["amplitudes"]
+    snapshot = wheel.ledger.snapshot()
+    assert list(snapshot) == list(wheel.ledger) == ["amplitudes"]
+    snapshot["amplitudes"].parameters["amplitudes"][:] = 100
+    wheel.ledger["amplitudes"].parameters["amplitudes"][:] = 200
+    wheel.run(1)
+    np.testing.assert_array_equal(
+        wheel.ledger["amplitudes"].parameters["amplitudes"], [2]
+    )

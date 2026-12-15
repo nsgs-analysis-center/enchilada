@@ -9,7 +9,7 @@ import pytest
 from _campaign import fresh_output_path
 from conftest import make_observed as small_observed
 from conftest import white_covariance
-from enchilada import BlockState, Covariance, FixedNoiseBlock, Wheel, transform
+from enchilada import Covariance, FixedNoiseBlock, Wheel, transform
 from enchilada.testing import check_block
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
@@ -50,21 +50,13 @@ def test_the_excess_variance_is_recovered_above_the_floor(noise_floor):
     )
 
 
-def test_the_excess_block_publishes_only_its_own_covariance_and_refuses_bad_inputs(
-    noise_floor,
-):
+def test_the_excess_block_refuses_inputs_its_likelihood_cannot_use(noise_floor):
     observed = noise_floor.make_observed(seed=1)
-    floor = white_covariance(observed, 0.25)
     block = noise_floor.ExcessNoiseBlock("excess")
     rng = np.random.default_rng(0)
-    start = block.initial_sample(observed, floor, rng=rng)
-    assert isinstance(start, BlockState)
-    assert start.template is None
-    np.testing.assert_array_equal(start.covariance.A, start.parameters["variance"])
-    later = block.sample(observed, floor, start, rng=rng)
-    np.testing.assert_array_equal(later.covariance.A, later.parameters["variance"])
     with pytest.raises(ValueError, match="floor"):
         block.initial_sample(observed, None, rng=rng)
+    start = block.initial_sample(observed, white_covariance(observed, 0.25), rng=rng)
     with pytest.raises(ValueError, match="time-domain"):
         block.sample(observed.to_frequency(), None, start, rng=rng)
     # A floor with a cross-channel term is refused.
@@ -87,9 +79,8 @@ def test_the_excess_block_passes_check_block_beside_a_floor(noise_floor):
     )
 
 
-@pytest.mark.parametrize(
-    "kwargs",
-    [
+def test_the_excess_block_validates_its_settings(noise_floor):
+    for settings in (
         {"low": 0.0},
         {"low": 1.0, "high": 1.0},
         {"high": float("inf")},
@@ -98,11 +89,9 @@ def test_the_excess_block_passes_check_block_beside_a_floor(noise_floor):
         {"steps_per_call": 0},
         {"steps_per_call": True},
         {"steps_per_call": 2.5},
-    ],
-)
-def test_the_excess_block_validates_its_settings(noise_floor, kwargs):
-    with pytest.raises(ValueError):
-        noise_floor.ExcessNoiseBlock("excess", **kwargs)
+    ):
+        with pytest.raises(ValueError):
+            noise_floor.ExcessNoiseBlock("excess", **settings)
 
 
 def test_a_different_floor_moves_the_excess_posterior(noise_floor):

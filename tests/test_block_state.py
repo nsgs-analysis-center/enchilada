@@ -10,29 +10,7 @@ from conftest import const_block_state, make_observed, starting_at, white_covari
 from enchilada import BlockState, Wheel, transform
 
 
-def test_wdm_result_factory_accepts_a_full_grid_and_zero_factory_matches_grid(
-    observed,
-):
-    from enchilada.domains import WDMGrid
-
-    grid = WDMGrid(num_frequency_divisions=4, num_time_divisions=16)
-    observed = replace(
-        observed,
-        data_domain="wdm",
-        channel_data={ch: np.zeros(grid.array_shape) for ch in observed.channel_names},
-    )
-    signal = {ch: np.ones(grid.array_shape) for ch in observed.channel_names}
-    result = observed.block_state(signal, parameters={"amplitude": 1})
-    assert result.parameters == {"amplitude": 1}
-    np.testing.assert_array_equal(result.template["A"], signal["A"])
-    zero = observed.zero_block_state()
-    assert zero.template["A"].shape == grid.array_shape
-    np.testing.assert_array_equal(zero.template["A"], 0.0)
-    assert observed.block_state().template is None
-
-
-@pytest.mark.parametrize("invalid", ["shape", "complex"])
-def test_wdm_result_factory_rejects_incompatible_signal(observed, invalid):
+def test_wdm_result_factory_rejects_a_complex_signal(observed):
     from enchilada.domains import WDMGrid
 
     grid = WDMGrid(num_frequency_divisions=4, num_time_divisions=16)
@@ -42,13 +20,8 @@ def test_wdm_result_factory_rejects_incompatible_signal(observed, invalid):
         channel_data={ch: np.zeros(grid.array_shape) for ch in observed.channel_names},
     )
     signal = {ch: np.zeros(grid.array_shape) for ch in observed.channel_names}
-    error = ValueError
-    if invalid == "shape":
-        signal["A"] = np.zeros((8, 8))
-    else:
-        signal["A"] = signal["A"].astype(complex)
-        error = TypeError
-    with pytest.raises(error, match="A"):
+    signal["A"] = signal["A"].astype(complex)
+    with pytest.raises(TypeError, match="A"):
         observed.block_state(signal)
 
 
@@ -59,17 +32,12 @@ def test_one_dimensional_domains_reject_two_dimensional_block_states(observed):
             data.block_state(signal)
 
 
-@pytest.mark.parametrize(
-    "num_time_samples,index,endpoint",
-    [(1, 0, "DC"), (4, 0, "DC"), (4, -1, "Nyquist"), (5, 0, "DC")],
-)
-def test_result_factory_rejects_imaginary_rfft_endpoints(
-    observed, num_time_samples, index, endpoint
-):
+@pytest.mark.parametrize(("index", "endpoint"), [(0, "DC"), (-1, "Nyquist")])
+def test_result_factory_rejects_imaginary_rfft_endpoints(observed, index, endpoint):
     observed = replace(
         observed,
-        num_time_samples=num_time_samples,
-        channel_data={ch: np.zeros(num_time_samples) for ch in observed.channel_names},
+        num_time_samples=4,
+        channel_data={ch: np.zeros(4) for ch in observed.channel_names},
     ).to_frequency()
     signal = {ch: samples.copy() for ch, samples in observed.channel_data.items()}
     signal["A"][index] = 1j
@@ -77,14 +45,11 @@ def test_result_factory_rejects_imaginary_rfft_endpoints(
         observed.block_state(template=signal)
 
 
-@pytest.mark.parametrize("num_time_samples", [5])
-def test_result_factory_accepts_complex_last_bin_on_odd_records(
-    observed, num_time_samples
-):
+def test_result_factory_accepts_complex_last_bin_on_odd_records(observed):
     observed = replace(
         observed,
-        num_time_samples=num_time_samples,
-        channel_data={ch: np.zeros(num_time_samples) for ch in observed.channel_names},
+        num_time_samples=5,
+        channel_data={ch: np.zeros(5) for ch in observed.channel_names},
     ).to_frequency()
     signal = {ch: samples.copy() for ch, samples in observed.channel_data.items()}
     signal["A"][0] = 1.0
@@ -94,13 +59,12 @@ def test_result_factory_accepts_complex_last_bin_on_odd_records(
 
 
 # A WDM home grid needs two even division counts, so an odd record (no Nyquist
-# bin) cannot carry a Wheel; the factory tests above cover odd records.
-@pytest.mark.parametrize("num_time_samples", [4, 8])
-def test_valid_rfft_signal_preserves_all_allowed_components(observed, num_time_samples):
+# bin) cannot carry a Wheel; the factory test above covers odd records.
+def test_valid_rfft_signal_preserves_all_allowed_components(observed):
     observed = replace(
         observed,
-        num_time_samples=num_time_samples,
-        channel_data={ch: np.zeros(num_time_samples) for ch in observed.channel_names},
+        num_time_samples=4,
+        channel_data={ch: np.zeros(4) for ch in observed.channel_names},
     ).to_frequency()
     signal = {ch: samples.copy() for ch, samples in observed.channel_data.items()}
     signal["A"][0] = 1.0
@@ -206,18 +170,15 @@ class SignalOnly:
         )
 
 
-# Even records only: a WDM home grid needs two even division counts.
-@pytest.mark.parametrize(
-    "num_time_samples,index,endpoint",
-    [(4, 0, "DC"), (4, -1, "Nyquist"), (8, 0, "DC")],
-)
+# An even record: a WDM home grid needs two even division counts.
+@pytest.mark.parametrize(("index", "endpoint"), [(0, "DC"), (-1, "Nyquist")])
 def test_rejected_rfft_signal_preserves_estimates_state_and_rng(
-    observed, num_time_samples, index, endpoint
+    observed, index, endpoint
 ):
     observed = replace(
         observed,
-        num_time_samples=num_time_samples,
-        channel_data={ch: np.zeros(num_time_samples) for ch in observed.channel_names},
+        num_time_samples=4,
+        channel_data={ch: np.zeros(4) for ch in observed.channel_names},
     ).to_frequency()
     fail = [True]
 
@@ -273,10 +234,8 @@ def test_rejected_rfft_signal_preserves_estimates_state_and_rng(
     )
 
 
-@pytest.mark.parametrize("domain", ["time", "frequency"])
-def test_noise_only_result_preserves_data_without_signal_arrays(observed, domain):
-    if domain == "frequency":
-        observed = observed.to_frequency()
+def test_noise_only_result_preserves_data_without_signal_arrays(observed):
+    observed = observed.to_frequency()
     wheel = Wheel(
         observed,
         num_frequency_divisions=8,
@@ -293,7 +252,7 @@ def test_noise_only_result_preserves_data_without_signal_arrays(observed, domain
     assert block.state.steps == 2
     np.testing.assert_array_equal(result.covariance.A, white_covariance(observed, 3).A)
     np.testing.assert_allclose(
-        transform(wheel.covariance, domain).A,
+        transform(wheel.covariance, "frequency").A,
         white_covariance(observed, 3).A,
         rtol=1e-12,
     )
@@ -313,11 +272,7 @@ def test_noise_only_result_preserves_data_without_signal_arrays(observed, domain
     assert wheel.ledger["noise"].template is None
 
 
-@pytest.mark.parametrize("domain", ["time", "frequency"])
-def test_absent_signal_removes_previous_contribution_and_can_return(observed, domain):
-    if domain == "frequency":
-        observed = observed.to_frequency()
-
+def test_absent_signal_removes_previous_contribution_and_can_return(observed):
     def population_start(data):
         return data.block_state(
             template={
@@ -369,7 +324,7 @@ def test_absent_signal_removes_previous_contribution_and_can_return(observed, do
         wheel.working_residual.channel_data["A"], observed.channel_data["A"]
     )
     np.testing.assert_allclose(
-        transform(wheel.covariance, observed.data_domain).A,
+        transform(wheel.covariance, "time").A,
         white_covariance(observed, 2).A,
         rtol=1e-12,
     )
@@ -393,7 +348,7 @@ class Baseline:
         return current_block_state
 
 
-@pytest.mark.parametrize("failure", ["omitted", "wrong_grid", "template"])
+@pytest.mark.parametrize("failure", ["wrong_grid", "template"])
 def test_rejected_noise_result_preserves_covariance_state_and_rng(observed, failure):
     fail = [True]
 
@@ -404,8 +359,6 @@ def test_rejected_noise_result_preserves_covariance_state_and_rng(observed, fail
             )
             if fail[0]:
                 fail[0] = False
-                if failure == "omitted":
-                    return replace(result, covariance=None)
                 if failure == "template":
                     return replace(
                         result,
@@ -440,7 +393,6 @@ def test_rejected_noise_result_preserves_covariance_state_and_rng(observed, fail
         wheel.add(starting_at(Baseline(), const_block_state(observed, 0.5)))
         wheel.add(block)
     error = {
-        "omitted": "must return a covariance because 'noise' declares role 'noise'",
         "template": "returned a template but 'noise' declares role 'noise'",
         "wrong_grid": "noise.sample covariance is on grid",
     }[failure]

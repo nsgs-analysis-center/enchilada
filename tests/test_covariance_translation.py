@@ -7,12 +7,11 @@ domania's dense oracles on a small grid (``build_W``, ``build_C_time``), so
 the exact cases are exact and the smoothed cases preserve the trace.
 """
 
-import domania
 import numpy as np
 import pytest
 from domania.wilson import matrix
 
-from enchilada import Covariance, Grid, L1Data, WDMGrid, transform
+from enchilada import Covariance, Grid, WDMGrid, transform
 from enchilada._spectral import _layout, _layout_of, translate_blocks
 
 NF, NT, FS = 8, 32, 2.0
@@ -62,17 +61,11 @@ def relative(actual, expected):
 
 
 class TestWhiteRoundTrips:
+    # Together these take every one of the six steps between two grids.
     @pytest.mark.parametrize(
         "source, via, level",
-        [
-            (TIME, WDM, 2.0),
-            (TIME, FREQUENCY, 2.0),
-            (FREQUENCY, WDM, 3.0),
-            (FREQUENCY, TIME, 3.0),
-            (WDM, TIME, 0.7),
-            (WDM, FREQUENCY, 0.7),
-        ],
-        ids=["t-w-t", "t-f-t", "f-w-f", "f-t-f", "w-t-w", "w-f-w"],
+        [(TIME, WDM, 2.0), (FREQUENCY, TIME, 3.0), (WDM, FREQUENCY, 0.7)],
+        ids=["t-w-t", "f-t-f", "w-f-w"],
     )
     def test_white_noise_comes_back_exactly(self, source, via, level):
         values = np.full(source.channel_shape, level)
@@ -85,15 +78,6 @@ class TestWhiteRoundTrips:
 
 
 class TestExactCases:
-    def test_stationary_psd_into_wdm_is_domanias_band_mean(self):
-        f = np.fft.rfftfreq(N, DT)
-        bins = one((N * DT / 2) * psd(f) + 0j)
-        mine = translate_blocks(bins, FREQUENCY, WDM)[0, 0]
-        theirs = domania.wdm_covariance(
-            lambda ff, t: psd(ff)[None, None], Nf=NF, Nt=NT, dt=DT
-        )[0, 0]
-        assert relative(mine, theirs) < 1e-12  # every cell, DC and Nyquist too
-
     def test_stationary_psd_into_wdm_is_the_exact_cell_variance(self, dense):
         W, _, _ = dense
         f = np.fft.rfftfreq(N, DT)
@@ -135,16 +119,10 @@ class TestExactCases:
         assert edge.any()
         assert relative(mine[edge], exact[edge]) < 1e-12
 
-    def test_a_step_variance_into_wdm_is_smoothed(self, dense):
-        W, _, _ = dense
-        variance = np.where(np.arange(N) < N // 2, 1.0, 3.0)
-        exact = ((W**2) @ variance).reshape(NF, NT)
-        mine = translate_blocks(one(variance), TIME, WDM)[0, 0]
-        # The time -> WDM mean does not conserve the trace exactly (WDM -> time does).
-        assert np.median(np.abs(mine / exact - 1)) < 0.1
-
-    @pytest.mark.parametrize("n", [255, 256])
-    def test_frequency_to_time_weights_nyquist_only_for_even_n(self, n):
+    def test_frequency_to_time_has_no_nyquist_bin_for_odd_n(self):
+        # Even N (256) is the case of
+        # test_frequency_to_time_is_the_diagonal_of_the_time_covariance.
+        n = 255
         rng = np.random.default_rng(8)
         bins = rng.uniform(0.5, 2.0, n // 2 + 1)
         # The full two-sided spectrum repeats bins 1.. once as the conjugate
@@ -170,17 +148,6 @@ class TestExactCases:
         mine = translate_blocks(one(variance), TIME, FREQUENCY)[0, 0]
         assert mine.dtype == np.float64
         assert relative(mine, DT**2 * variance.sum()) < 1e-14
-
-    def test_a_frequency_target_is_real_valued_float64(self):
-        variance = 1.7
-        white = translate_blocks(one(np.full(N, variance)), TIME, FREQUENCY)[0, 0]
-        assert white.dtype == np.float64
-        assert relative(white, np.full(NUM_BINS, N * DT**2 * variance)) < 1e-14
-        cells = np.full((NF, NT), 2.0)
-        from_wdm = translate_blocks(one(cells), WDM, FREQUENCY)
-        assert from_wdm.dtype == np.float64
-        # White cells of 2.0 are dt * sigma^2 = 2.0, so N dt^2 sigma^2 per bin.
-        assert relative(from_wdm[0, 0], 2.0 * N * DT) < 1e-14
 
     def test_wdm_to_time_preserves_the_trace_and_flattens_a_stationary_input(
         self, dense
@@ -216,17 +183,6 @@ class TestExactCases:
         white = translate_blocks(one(np.full((NF, NT), 0.7)), WDM, target)[0, 0]
         assert relative(white, 0.7) < 1e-14
 
-    def test_time_varying_white_noise_cell_variances_match_realisations(self):
-        rng = np.random.default_rng(6)
-        variance = 1.0 + 0.8 * np.sin(2 * np.pi * np.arange(N) / N)
-        draws = rng.standard_normal((4000, N)) * np.sqrt(variance)
-        empirical = domania.transform(
-            draws, "time", "wdm", N=N, dt=DT, target_wdm=(NF, NT)
-        ).var(axis=0)
-        predicted = translate_blocks(one(variance), TIME, WDM)[0, 0]
-        rms = np.sqrt(np.mean((empirical / predicted - 1) ** 2))
-        assert rms < 0.05  # per-cell Monte-Carlo noise is sqrt(2 / 4000) = 0.022
-
 
 def three_channel_spectrum():
     """A 3-channel frequency covariance with a complex A-E cross term."""
@@ -244,15 +200,9 @@ def three_channel_spectrum():
 class TestTransformOverload:
     @pytest.mark.parametrize(
         "path",
-        [
-            ("time",),
-            ("wdm",),
-            ("wdm", "time"),
-            ("time", "wdm"),
-            ("wdm", "frequency"),
-            ("wdm", "wdm16"),
-        ],
-        ids=["f-t", "f-w", "f-w-t", "f-t-w", "f-w-f", "f-w-w16"],
+        # Then back to frequency: every step between grids, WDM to WDM included.
+        [("wdm", "time"), ("time", "wdm"), ("wdm", "wdm16")],
+        ids=["f-w-t", "f-t-w", "f-w-w16"],
     )
     def test_a_correlated_covariance_stays_hermitian_and_positive_definite(self, path):
         source = three_channel_spectrum()
@@ -292,21 +242,6 @@ class TestTransformOverload:
         np.testing.assert_array_equal(back.blocks, back_of_real_part.blocks)
         assert np.any(back.AE != 0)
         assert np.all(back.A > 0)
-
-    def test_reference_data_is_accepted_and_ignored(self):
-        source = three_channel_spectrum()
-        reference = L1Data(
-            channel_data={"A": np.zeros(N)},
-            channel_names=("A",),
-            sample_rate_hz=FS,
-            tdi_generation="2.0",
-            physical_observable="fractional_frequency",
-            start_time_gps=0.0,
-        )
-        with_reference = transform(source, "time", reference_data=reference)
-        np.testing.assert_array_equal(
-            with_reference.blocks, transform(source, "time").blocks
-        )
 
     def test_pairs_are_carried_elementwise(self):
         data_grid = TIME

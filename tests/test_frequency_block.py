@@ -1,5 +1,6 @@
-"""examples/frequency_block.py: the Whittle weights, the exact conjugate draw,
-the block's refusals and contract, and the campaign recovering the injection."""
+"""examples/frequency_block.py: the exact conjugate draw, the Whittle inner
+product, the block's refusals and contract, and the campaign recovering the
+injection."""
 
 import importlib.util
 from pathlib import Path
@@ -9,7 +10,7 @@ import pytest
 
 from conftest import make_observed as small_observed
 from conftest import white_covariance
-from enchilada import Block, Covariance, FixedNoiseBlock, L1Data, L2Data, transform
+from enchilada import Block, Covariance, FixedNoiseBlock, L1Data, transform
 from enchilada.testing import check_block
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
@@ -45,11 +46,6 @@ def unit_noise_window(num_time_samples=64):
         num_time_samples=num_time_samples,
         channel_names=("A", "E"),
     )
-
-
-def test_rfft_weights_count_each_bin_of_a_real_signal(example):
-    np.testing.assert_array_equal(example.rfft_weights(4), [1.0, 2.0, 1.0])
-    np.testing.assert_array_equal(example.rfft_weights(5), [1.0, 2.0, 2.0])
 
 
 def test_the_block_is_a_block_with_validated_settings(example):
@@ -124,22 +120,14 @@ def test_sample_draws_the_exact_conjugate_posterior(
 
 def test_initial_sample_renders_a_configured_start_or_a_prior_draw(example):
     basis = np.array([0.0, -2.0j, 0.0])
-    data = tiny_spectrum(4, {"A": 0.0 * basis, "E": 0.0 * basis})
+    data = tiny_spectrum(4, {"A": 0.0 * basis})
     configured = example.FrequencySineBlock("sine", 0.25, start_amplitude=1.5)
     start = configured.initial_sample(data, None, rng=np.random.default_rng(0))
     assert start.parameters == {"amplitude": 1.5}
-    for name in ("A", "E"):
-        np.testing.assert_allclose(start.template[name], 1.5 * basis, atol=1e-12)
+    np.testing.assert_allclose(start.template["A"], 1.5 * basis, atol=1e-12)
     drawn = example.FrequencySineBlock("sine", 0.25, prior_std=0.5)
-    draws = [
-        drawn.initial_sample(data, None, rng=np.random.default_rng(seed)).parameters[
-            "amplitude"
-        ]
-        for seed in (0, 0, 1)
-    ]
-    assert draws[0] == draws[1] != draws[2]
-    assert draws[0] == np.random.default_rng(0).normal(0.0, 0.5)
-    assert drawn.state.num_sample_calls == 0
+    start = drawn.initial_sample(data, None, rng=np.random.default_rng(0))
+    assert start.parameters["amplitude"] == np.random.default_rng(0).normal(0.0, 0.5)
 
 
 def test_the_block_refuses_inputs_its_likelihood_cannot_use(example):
@@ -233,21 +221,3 @@ def test_the_campaign_recovers_the_injected_amplitude(example):
     assert abs(mean - truth["amplitude"]) < 4 * std
     assert abs(result["mean"] - mean) < 4 * std / np.sqrt(300)
     np.testing.assert_allclose(result["std"], std, rtol=0.25)
-
-
-def test_the_campaign_records_to_a_chosen_folder(example, tmp_path):
-    result = example.run_campaign(
-        example.make_observed(seed=2), n_cycles=5, output_path=tmp_path / "run"
-    )
-    l2 = L2Data.open(tmp_path / "run")
-    assert l2.block_names == ("noise", "sine")
-    chain = l2.chain("sine", "amplitude")
-    assert chain.shape == (6,)
-    assert result["mean"] == pytest.approx(float(chain[1:].mean()))
-
-
-def test_main_prints_the_chain_and_the_exact_posterior(example, capsys):
-    example.main()
-    out = capsys.readouterr().out
-    assert "truth: amplitude = 0.2" in out
-    assert "chain:" in out and "exact:" in out

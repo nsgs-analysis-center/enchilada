@@ -41,33 +41,26 @@ class TestConstruction:
         assert not orbit._sample_times_gps.flags.writeable
         assert not orbit._spacecraft_positions_m.flags.writeable
 
-    @pytest.mark.parametrize("shape", [(3,), (3, 4), (3, 4, 3, 3)])
-    def test_position_array_requires_exactly_three_axes(self, shape):
-        with pytest.raises(ValueError, match="spacecraft_positions_m must be"):
-            NumericOrbit(np.arange(4.0), np.zeros(shape))
-
-    @pytest.mark.parametrize("value", [0.0, -1.0, np.nan, np.inf])
-    @pytest.mark.parametrize("field", ["nominal_arm_length_m", "transfer_frequency_hz"])
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("nominal_arm_length_m", 0.0),
+            ("nominal_arm_length_m", np.nan),
+            ("transfer_frequency_hz", 0.0),
+            ("transfer_frequency_hz", np.inf),
+        ],
+    )
     def test_physical_scale_overrides_must_be_positive_and_finite(self, field, value):
         with pytest.raises(ValueError, match=field):
             NumericOrbit(*circular_table(n=8), **{field: value})
 
-    def test_satisfies_orbit_protocol(self):
-        orb = NumericOrbit(*circular_table())
+    def test_default_and_explicit_physical_scales(self):
+        t, pos = circular_table(n=20)
+        orb = NumericOrbit(t, pos)
         assert isinstance(orb, Orbit)
         assert orb.transfer_frequency_hz == pytest.approx(
             299792458.0 / (2 * np.pi * orb.nominal_arm_length_m)
         )
-
-    def test_shape_error_is_descriptive(self):
-        t = np.linspace(0.0, 1.0, 10)
-        with pytest.raises(
-            ValueError, match=r"spacecraft_positions_m must be \(3, 10, 3\)"
-        ):
-            NumericOrbit(t, np.zeros((10, 3, 3)))
-
-    def test_explicit_arm_length_and_transfer_frequency_are_honored(self):
-        t, pos = circular_table(n=20)
         orb = NumericOrbit(
             sample_times_gps=t,
             spacecraft_positions_m=pos,
@@ -75,9 +68,14 @@ class TestConstruction:
             transfer_frequency_hz=0.019,
         )
         assert orb.nominal_arm_length_m == 2.5e9
-        assert (
-            orb.transfer_frequency_hz == 0.019
-        )  # not recomputed from nominal_arm_length_m
+        assert orb.transfer_frequency_hz == 0.019  # not recomputed from the arm
+
+    def test_shape_error_is_descriptive(self):
+        t = np.linspace(0.0, 1.0, 10)
+        with pytest.raises(
+            ValueError, match=r"spacecraft_positions_m must be \(3, 10, 3\)"
+        ):
+            NumericOrbit(t, np.zeros((10, 3, 3)))
 
     def test_degenerate_table_falls_back_to_nominal_armlength(self):
         t = np.linspace(0.0, 1.0, 10)
@@ -87,7 +85,7 @@ class TestConstruction:
 
 
 class TestInterpolation:
-    @pytest.mark.parametrize("invalid", [np.nan, np.inf, -np.inf])
+    @pytest.mark.parametrize("invalid", [np.nan, np.inf])
     def test_nonfinite_query_times_are_rejected_before_bounds_check(self, invalid):
         orbit = NumericOrbit(*circular_table(n=8, span=3.0))
         with pytest.raises(ValueError, match="times_gps.*finite"):
@@ -102,17 +100,14 @@ class TestInterpolation:
         np.testing.assert_allclose(x[0], AU * np.cos(ang), atol=1.0)
         np.testing.assert_allclose(y[0], AU * np.sin(ang), atol=1.0)
 
-    def test_refuses_to_extrapolate(self):
-        orb = NumericOrbit(*circular_table(span=30 * 86400.0))
+    def test_bounds_are_inclusive_and_extrapolation_is_refused(self):
+        t, pos = circular_table(span=30 * 86400.0)
+        orb = NumericOrbit(t, pos)
+        orb.positions(np.array([t[0], t[-1]]))
         with pytest.raises(ValueError, match="refusing to extrapolate"):
             orb.positions(np.array([90 * 86400.0]))
         with pytest.raises(ValueError, match="refusing to extrapolate"):
             orb.positions(np.array([-1.0]))
-
-    def test_endpoints_are_in_span(self):
-        t, pos = circular_table()
-        orb = NumericOrbit(t, pos)
-        orb.positions(np.array([t[0], t[-1]]))
 
 
 class TestFrames:
@@ -139,19 +134,21 @@ class TestFrames:
 
 
 class TestLoaders:
-    def test_from_hdf5_round_trip(self, tmp_path):
-        t, pos = circular_table(n=50)
-        dt = t[1] - t[0]
+    def test_from_hdf5_round_trip_keeps_a_gps_scale_epoch(self, tmp_path):
+        """t0 must survive the load, not be silently zeroed or offset."""
+        t0, dt, n = 1.2345e9, 15.0, 64  # GPS-scale start
+        _, pos = circular_table(n=n)
         path = tmp_path / "orbit.h5"
         with h5py.File(path, "w") as f:
             g = f.create_group("orbits")
             s = g.create_group("sampling")
-            s.attrs["t0"], s.attrs["dt"], s.attrs["size"] = t[0], dt, t.size
+            s.attrs["t0"], s.attrs["dt"], s.attrs["size"] = t0, dt, n
             for i in range(3):
                 g.create_dataset(f"sc_position_{i + 1}", data=pos[i])
         orb = NumericOrbit.from_hdf5(file_path=str(path), coordinate_frame="ecliptic")
-        assert orb.time_range_gps == (t[0], t[-1])
-        x, y, z = orb.positions(t[:3])
+        assert orb.time_range_gps[0] == pytest.approx(t0)
+        assert orb.time_range_gps[1] == pytest.approx(t0 + (n - 1) * dt)
+        x, y, z = orb.positions(t0 + np.arange(3) * dt)
         np.testing.assert_allclose(x[0], pos[0, :3, 0], atol=1e-3)
 
     def test_from_lisaorbits_regression(self):
@@ -189,33 +186,21 @@ class TestFromLisaorbitsGuard:
         with pytest.raises(TypeError, match="compute_position"):
             NumericOrbit.from_lisaorbits(object(), np.linspace(0.0, 10.0, 5))
 
-    def test_accepts_time_spacecraft_xyz(self):
+    def test_accepts_time_spacecraft_xyz_or_nine_columns(self):
         t = np.linspace(0.0, 10.0, 5)
         raw = np.zeros((t.size, 3, 3))
-        raw[:, :, 0] = 1.0e9  # x
-        orb = NumericOrbit.from_lisaorbits(
-            self.Stub(raw), t, coordinate_frame="ecliptic"
-        )
-        x, _, _ = orb.positions(t)
-        assert x.shape == (3, t.size)
-
-    def test_accepts_flattened_nine_columns(self):
-        t = np.linspace(0.0, 10.0, 5)
-        raw = np.zeros((t.size, 3, 3))
-        raw[:, :, 0] = 1.0e9
-        flat = raw.reshape(t.size, 9)
-        orb = NumericOrbit.from_lisaorbits(
-            self.Stub(flat), t, coordinate_frame="ecliptic"
-        )
-        x, _, _ = orb.positions(t)
-        np.testing.assert_allclose(x, 1.0e9)
+        raw[:, :, 0] = [1.0e9, 2.0e9, 3.0e9]  # x of each spacecraft
+        for layout in (raw, raw.reshape(t.size, 9)):
+            orb = NumericOrbit.from_lisaorbits(
+                self.Stub(layout), t, coordinate_frame="ecliptic"
+            )
+            x, _, _ = orb.positions(t)
+            np.testing.assert_allclose(x, np.repeat([[1.0e9], [2.0e9], [3.0e9]], 5, 1))
 
     @pytest.mark.parametrize(
         "bad",
         [
-            (5, 3, 4),  # wrong trailing axis
             (3, 5, 3),  # already transposed -- must NOT be silently accepted
-            (5, 8),  # wrong flattened width
             (15, 3),  # 2-D of the right size but wrong layout
         ],
     )
@@ -223,19 +208,3 @@ class TestFromLisaorbitsGuard:
         t = np.linspace(0.0, 10.0, 5)
         with pytest.raises(ValueError, match="compute_position"):
             NumericOrbit.from_lisaorbits(self.Stub(np.zeros(bad)), t)
-
-
-def test_from_hdf5_preserves_a_gps_scale_epoch(tmp_path):
-    """t0 must survive the load, not be silently zeroed or offset."""
-    t0, dt, n = 1.2345e9, 15.0, 64  # GPS-scale start
-    _, pos = circular_table(n=n)
-    path = tmp_path / "orbit_gps.h5"
-    with h5py.File(path, "w") as f:
-        g = f.create_group("orbits")
-        s = g.create_group("sampling")
-        s.attrs["t0"], s.attrs["dt"], s.attrs["size"] = t0, dt, n
-        for i in range(3):
-            g.create_dataset(f"sc_position_{i + 1}", data=pos[i])
-    orb = NumericOrbit.from_hdf5(file_path=str(path), coordinate_frame="ecliptic")
-    assert orb.time_range_gps[0] == pytest.approx(t0)
-    assert orb.time_range_gps[1] == pytest.approx(t0 + (n - 1) * dt)

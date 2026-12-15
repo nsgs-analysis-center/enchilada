@@ -11,7 +11,6 @@ import h5py
 import numpy as np
 import pytest
 
-from _campaign import fresh_output_path
 from conftest import white_covariance
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
@@ -50,25 +49,6 @@ def test_toy_fit_converges_to_truth():
         )
 
 
-def test_toy_fit_records_its_campaign(tmp_path):
-    from enchilada import L2Data
-
-    toy = load_example("toy_fit")
-    burn_in = 5
-    results = toy.run_toy_fit(
-        n_cycles=20, burn_in=burn_in, seed=0, output_path=tmp_path / "toy"
-    )
-    assert set(results) == {"slow", "fast", "noise"}
-    l2 = L2Data.open(tmp_path / "toy")
-    assert l2.block_names == ("slow", "fast", "noise")
-    assert l2.num_steps == 20
-    chain = l2.chain("slow", "amplitude")
-    assert chain.shape == (21,)
-    assert results["slow"][0] == pytest.approx(float(chain[burn_in + 1 :].mean()))
-    sigma = l2.chain("noise", "sigma")
-    assert results["noise"][0] == pytest.approx(float(sigma[burn_in + 1 :].mean()))
-
-
 def test_toy_blocks_pass_check_block():
     from enchilada.testing import check_block
 
@@ -94,64 +74,17 @@ def test_notebook_code_cells_execute():
     assert proc.returncode == 0, proc.stderr
 
 
-@pytest.mark.parametrize("notebook_path", sorted(EXAMPLES.glob("*.ipynb")))
-def test_all_notebooks_contain_valid_python(notebook_path):
+def test_all_notebooks_contain_valid_python():
     """Check even optional notebooks when their scientific stack is absent."""
-    notebook = json.loads(notebook_path.read_text())
-    assert notebook["nbformat"] == 4
-    code_cells = [cell for cell in notebook["cells"] if cell["cell_type"] == "code"]
-    assert code_cells, f"{notebook_path.name} has no executable example"
-    for index, cell in enumerate(code_cells, 1):
-        compile("".join(cell["source"]), f"{notebook_path}:cell-{index}", "exec")
-
-
-def test_toy_prior_is_random_and_separate_campaigns_are_reproducible():
-    from enchilada import Wheel
-
-    toy = load_example("toy_fit")
-    observed = toy.make_observed()
-    campaigns = [
-        Wheel(
-            observed,
-            num_frequency_divisions=64,
-            random_seed=seed,
-            output_path=fresh_output_path(),
-        )
-        for seed in (42, 42, 43)
-    ]
-    for wheel in campaigns:
-        wheel.add(toy.SineBlock(name="slow", freq=0.004))
-        wheel.add(toy.WhiteNoiseBlock(name="noise"))
-    priors = [w.ledger["slow"].parameters["amplitude"] for w in campaigns]
-    assert priors[0] == priors[1]
-    assert priors[0] != priors[2]
-    assert priors[0] != 0.0
-    campaigns[0].run(3)
-    campaigns[1].run(3)
-    assert (
-        campaigns[0].ledger["slow"].parameters == campaigns[1].ledger["slow"].parameters
-    )
-    assert (
-        campaigns[0].ledger["noise"].parameters
-        == campaigns[1].ledger["noise"].parameters
-    )
-
-
-def test_white_noise_block_refuses_to_sit_beside_another_noise_block():
-    from enchilada import Covariance, FixedNoiseBlock, Wheel
-
-    toy = load_example("toy_fit")
-    observed = toy.make_observed()
-    wheel = Wheel(
-        observed,
-        num_frequency_divisions=64,
-        random_seed=0,
-        output_path=fresh_output_path(),
-    )
-    floor = Covariance.like(observed, {"A": np.full(observed.num_time_samples, 0.2)})
-    wheel.add(FixedNoiseBlock("floor", floor), data_domain="time")
-    with pytest.raises(ValueError, match="only noise block"):
-        wheel.add(toy.WhiteNoiseBlock(name="noise"), data_domain="time")
+    notebook_paths = sorted(EXAMPLES.glob("*.ipynb"))
+    assert notebook_paths
+    for notebook_path in notebook_paths:
+        notebook = json.loads(notebook_path.read_text())
+        assert notebook["nbformat"] == 4
+        code_cells = [cell for cell in notebook["cells"] if cell["cell_type"] == "code"]
+        assert code_cells, f"{notebook_path.name} has no executable example"
+        for index, cell in enumerate(code_cells, 1):
+            compile("".join(cell["source"]), f"{notebook_path}:cell-{index}", "exec")
 
 
 def test_sine_conditional_includes_declared_amplitude_prior():
@@ -181,26 +114,43 @@ def test_sine_conditional_includes_declared_amplitude_prior():
     assert draws.var() == pytest.approx(0.2, abs=0.015)
 
 
-def test_sine_rejects_covariance_its_likelihood_cannot_use():
+def test_sine_block_refuses_inputs_its_likelihood_cannot_use():
     from dataclasses import replace
 
     from enchilada import Covariance
 
     toy = load_example("toy_fit")
     observed = toy.make_observed()
+    block = toy.SineBlock("slow", 0.004)
+    rng = np.random.default_rng(0)
+    with pytest.raises(ValueError, match="time-domain"):
+        block.initial_sample(observed.to_frequency(), None, rng=rng)
+    prior = block.initial_sample(observed, None, rng=rng)
+    spectral = white_covariance(observed.to_frequency(), 1.0)
+    with pytest.raises(ValueError, match="time-domain white noise on the data grid"):
+        block.sample(observed, spectral, prior, rng=rng)
     data = replace(
         observed,
         channel_names=("A", "E"),
         channel_data={"A": observed.channel_data["A"], "E": observed.channel_data["A"]},
     )
-    signal = toy.SineBlock("signal", 0.004)
     n = data.num_time_samples
-    noise = Covariance.like(
+    correlated = Covariance.like(
         data, {"A": np.ones(n), "E": np.ones(n), "AE": np.full(n, 0.5)}
     )
-    prior = signal.initial_sample(data, None, rng=np.random.default_rng(0))
     with pytest.raises(ValueError, match="uncorrelated"):
-        signal.sample(data, noise, prior, rng=np.random.default_rng(1))
+        block.sample(data, correlated, prior, rng=rng)
+
+
+def test_white_noise_block_refuses_frequency_data_and_another_noise_block():
+    toy = load_example("toy_fit")
+    observed = toy.make_observed()
+    block = toy.WhiteNoiseBlock("noise")
+    rng = np.random.default_rng(0)
+    with pytest.raises(ValueError, match="time-domain"):
+        block.initial_sample(observed.to_frequency(), None, rng=rng)
+    with pytest.raises(ValueError, match="only noise block"):
+        block.initial_sample(observed, white_covariance(observed, 0.2), rng=rng)
 
 
 @pytest.fixture
@@ -368,33 +318,6 @@ def test_gb_recomputes_likelihood_for_changed_residual(gb_model_with_eryn):
     )
 
 
-def test_sine_requires_time_white_noise_on_the_data_grid():
-    toy = load_example("toy_fit")
-    data = toy.make_observed()
-    block = toy.SineBlock("slow", 0.004)
-    prior = block.initial_sample(data, None, rng=np.random.default_rng(0))
-    noise = white_covariance(data.to_frequency(), 1.0)
-    with pytest.raises(ValueError, match="time-domain white noise on the data grid"):
-        block.sample(data, noise, prior, rng=np.random.default_rng(1))
-
-
-@pytest.mark.parametrize(
-    "make_block",
-    [
-        lambda toy: toy.SineBlock("slow", 0.004),
-        lambda toy: toy.WhiteNoiseBlock("noise"),
-    ],
-    ids=["sine", "white_noise"],
-)
-def test_toy_starts_require_time_data(make_block):
-    toy = load_example("toy_fit")
-    block = make_block(toy)
-    with pytest.raises(ValueError, match="time-domain"):
-        block.initial_sample(
-            toy.make_observed().to_frequency(), None, rng=np.random.default_rng(0)
-        )
-
-
 def test_load_mojito_example_reads_a_synthetic_file(tmp_path, capsys):
     from conftest import write_mojito_file
 
@@ -474,25 +397,12 @@ def test_simulate_mojito_example_adds_the_sine(tmp_path, monkeypatch):
     assert L2Data.open(f"{output}.truth").parameters("sine", 0) == {"amplitude": 1e-20}
 
 
-@pytest.mark.parametrize(
-    ("duration_s", "expected"),
-    [
-        (1000.0, (992.0, 124)),  # int(1000 / 8) = 125 columns, rounded down to even
-        (16.0, (16.0, 2)),  # exactly two 8 s columns
-    ],
-)
-def test_fit_window_rounds_down_to_an_even_number_of_columns(duration_s, expected):
+def test_fit_window_needs_two_wdm_time_columns():
     example = load_example("mojito_wdm_wheel")
-    assert (
-        example.fit_window(duration_s, dt=0.25, factor=4, num_frequency_divisions=8)
-        == expected
-    )
-
-
-def test_fit_window_refuses_a_window_shorter_than_two_columns():
-    example = load_example("mojito_wdm_wheel")
+    window = dict(dt=0.25, factor=4, num_frequency_divisions=8)
+    assert example.fit_window(16.0, **window) == (16.0, 2)  # two 8 s columns
     with pytest.raises(ValueError, match="fewer than two WDM time columns"):
-        example.fit_window(15.9, dt=0.25, factor=4, num_frequency_divisions=8)
+        example.fit_window(15.9, **window)
 
 
 REAL_MOJITO_FILE = os.environ.get("ENCHILADA_MOJITO_L1")

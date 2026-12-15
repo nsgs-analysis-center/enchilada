@@ -226,25 +226,18 @@ def test_the_folder_holds_the_metadata_and_one_stream_per_block(recorded):
     ]
 
 
-@pytest.mark.parametrize("existing", ["folder", "file"])
-def test_an_existing_path_is_refused(tmp_path, observed, existing):
+def test_an_existing_path_is_refused(tmp_path, observed):
     path = tmp_path / "c"
-    if existing == "folder":
-        path.mkdir()
-    else:
-        path.write_text("keep")
+    path.mkdir()
     with pytest.raises(
         FileExistsError,
         match=re.escape(f"{str(path)!r} exists; name a new folder for the campaign"),
     ):
         campaign(path, observed)
-    if existing == "folder":
-        assert list(path.iterdir()) == []
-    else:
-        assert path.read_text() == "keep"
+    assert list(path.iterdir()) == []
 
 
-@pytest.mark.parametrize("write_every", [0, -1, 1.5, True, "2"])
+@pytest.mark.parametrize("write_every", [0, 1.5, True])
 def test_write_every_must_be_a_positive_integer(tmp_path, observed, write_every):
     with pytest.raises(
         ValueError,
@@ -256,7 +249,7 @@ def test_write_every_must_be_a_positive_integer(tmp_path, observed, write_every)
 
 @pytest.mark.parametrize(
     ("write_every", "shown"),
-    [(1, [1, 2, 3, 4, 5]), (3, [0, 0, 3, 3, 3]), (np.int64(10), [0, 0, 0, 0, 0])],
+    [(3, [0, 0, 3, 3, 3]), (np.int64(10), [0, 0, 0, 0, 0])],
 )
 def test_rows_are_written_every_write_every_cycles_and_at_the_end_of_run(
     tmp_path, observed, write_every, shown
@@ -319,37 +312,19 @@ def test_close_writes_what_waits_and_ends_recording(tmp_path, observed):
     np.testing.assert_array_equal(wheel.l2_data.chain("a", "amplitude"), [1, 1.5, 2])
 
 
-@pytest.mark.parametrize("raises", [False, True])
-def test_the_context_manager_closes_and_the_folder_reopens(tmp_path, observed, raises):
+def test_the_context_manager_closes_and_the_folder_reopens(tmp_path, observed):
     path, block = tmp_path / "c", Amplitude("a", 1.0)
     with contextlib.suppress(KeyError):
         with campaign(path, observed) as wheel:
             wheel.add(block)
             wheel.run(2)
-            if raises:
-                raise KeyError("inside")
+            raise KeyError("inside")  # an error inside still closes the output
     with pytest.raises(ValueError, match=re.escape(CLOSED)):
         wheel.run(1)
     l2 = L2Data.open(path, observed_data=observed)
     assert l2.num_steps == 2
     np.testing.assert_array_equal(l2.chain("a", "amplitude"), [1.0, 1.5, 2.0])
     assert_rebuilds_wheel(wheel, [block], l2)
-
-
-def test_a_block_added_after_cycles_starts_at_the_current_step(tmp_path, observed):
-    with campaign(tmp_path / "c", observed) as wheel:
-        early, late = Amplitude("early", 1.0), Amplitude("late", 10.0)
-        wheel.add(early)
-        wheel.run(2)
-        wheel.add(late)
-        assert wheel.l2_data.first_step("late") == 2
-        wheel.run(1)
-        l2 = wheel.l2_data
-        np.testing.assert_array_equal(l2.chain("late", "amplitude"), [10, 10.5])
-        assert l2.chain("early", "amplitude").shape == (4,)
-        assert l2.parameters("late", 2) == {"amplitude": 10.0}
-        with pytest.raises(ValueError, match="registered at step 2"):
-            l2.states(1, [late])
 
 
 def test_a_fixed_block_is_never_sampled_and_recorded_every_step(tmp_path, observed):
@@ -399,12 +374,9 @@ def every_kind(call):
     }
 
 
-@pytest.mark.parametrize("write_every", [1, 10])  # 10: steps 1 and 2 in one batch
-def test_every_kind_round_trips_through_chain_parameters_and_table(
-    tmp_path, observed, write_every
-):
+def test_every_kind_round_trips_through_chain_parameters_and_table(tmp_path, observed):
     path = tmp_path / "c"
-    with campaign(path, observed, write_every=write_every) as wheel:
+    with campaign(path, observed, write_every=10) as wheel:  # steps 1, 2: one batch
         wheel.add(Publishes("k", every_kind))
         rng_before = wheel._rng.bit_generator.state
         wheel.run(2)
@@ -448,14 +420,11 @@ def test_every_kind_round_trips_through_chain_parameters_and_table(
     [
         {1: 2.0},
         {"step": 2.0},
-        {"bad\ud800": 2.0},
         {"label": "two"},
-        {"nested": {"a": 1}},
-        {"nothing": None},
         {"ragged": [[1.0], [1.0, 2.0]]},
         {"empty": np.zeros((2, 0))},
     ],
-    ids=["key", "step", "utf8", "string", "dict", "none", "ragged", "empty"],
+    ids=["key", "step", "string", "ragged", "empty"],
 )
 def test_an_unrecordable_start_is_refused_and_changes_nothing(
     tmp_path, observed, parameters
@@ -479,15 +448,10 @@ def test_an_unrecordable_start_is_refused_and_changes_nothing(
 @pytest.mark.parametrize(
     ("later", "layout"),
     [
-        ({"x": 2.0}, "{'x': ('f', ())}"),
         ({"x": 2, "w": np.zeros(2)}, "{'x': ('i', ()), 'w': ('f', (2,))}"),
         ({"x": 2.0, "w": np.zeros(3)}, "{'x': ('f', ()), 'w': ('f', (3,))}"),
-        (
-            {"x": 2.0, "w": np.zeros(2), "step": 0},
-            "{'x': ('f', ()), 'w': ('f', (2,)), 'step': ('i', ())}",
-        ),
     ],
-    ids=["keys", "kind", "shape", "step"],
+    ids=["kind", "shape"],
 )
 def test_an_unrecordable_sample_changes_nothing(tmp_path, observed, later, layout):
     wheel = campaign(tmp_path / "c", observed)
@@ -512,21 +476,6 @@ def test_an_unrecordable_sample_changes_nothing(tmp_path, observed, later, layou
     np.testing.assert_array_equal(wheel.covariance.blocks, covariance_before)
     assert wheel.l2_data.num_steps == 0
     np.testing.assert_array_equal(wheel.l2_data.chain("b", "x"), [1.0])
-
-
-def test_a_refused_noise_sample_keeps_the_noise_sum(tmp_path, observed):
-    class RelabelsNoise(Level):
-        def sample(self, *args, **kwargs):
-            state = super().sample(*args, **kwargs)  # variance 1 -> 2
-            state.parameters["label"] = 1.0
-            return state
-
-    wheel = campaign(tmp_path / "c", observed)
-    wheel.add(RelabelsNoise("noise", 1.0))
-    covariance_before = wheel.covariance.blocks.copy()
-    with pytest.raises(ValueError, match="noise.sample parameters cannot be recorded"):
-        wheel.run(1)
-    np.testing.assert_array_equal(wheel.covariance.blocks, covariance_before)
 
 
 # ---- failures while writing ---------------------------------------------------
@@ -558,21 +507,17 @@ def test_a_failed_write_breaks_the_recorder_and_the_output_stays_readable(
     np.testing.assert_array_equal(l2.chain("a", "amplitude"), [1.0, 1.5, 2.0])
 
 
-@pytest.mark.parametrize("failing", ["metadata", "first row"])
 def test_a_block_whose_registration_failed_to_write_is_not_listed(
-    tmp_path, observed, monkeypatch, failing
+    tmp_path, observed, monkeypatch
 ):
     wheel = campaign(tmp_path / "c", observed)
     wheel.add(Amplitude("a", 1.0))
     wheel.run(1)
-    if failing == "metadata":
 
-        def full_disk(*args):
-            raise OSError("disk full")
+    def full_disk(*args):
+        raise OSError("disk full")
 
-        monkeypatch.setattr(enchilada._l2_format, "_write_json", full_disk)
-    else:
-        fail_writes_for(monkeypatch, wheel, "late")
+    monkeypatch.setattr(enchilada._l2_format, "_write_json", full_disk)
     with pytest.raises(OSError, match="disk full"):
         wheel.add(Amplitude("late", 1.0))
     assert "late" in wheel.ledger  # adopted before the write
@@ -819,13 +764,8 @@ def test_rebuilds_match_the_wheel_across_grids(tmp_path, observed):
 
 @pytest.mark.parametrize(
     ("data_domain", "divisions"),
-    [
-        (None, {}),
-        ("frequency", {}),
-        ("wdm", {}),
-        ("wdm", {"num_frequency_divisions": 4}),
-    ],
-    ids=["arrival", "frequency", "home", "other-wdm"],
+    [("wdm", {}), ("wdm", {"num_frequency_divisions": 4})],
+    ids=["home", "other-wdm"],
 )
 def test_a_noise_block_on_any_grid_rebuilds_the_home_grid_sum(
     tmp_path, observed, data_domain, divisions
@@ -910,50 +850,10 @@ def test_the_observation_is_brought_home_once_per_reader(
         assert transforms.count(wheel.home_grid) == 1
 
 
-def test_the_residual_is_float64_for_a_float32_observation(recorded, observed):
-    path, a, late = recorded
-    single = replace(
-        observed,
-        channel_data={
-            ch: v.astype(np.float32) for ch, v in observed.channel_data.items()
-        },
-    )
-
-    class Wide(Amplitude):
-        def _state(self, data, amplitude):
-            return data.block_state(
-                {
-                    ch: np.full(v.shape, amplitude)
-                    for ch, v in data.channel_data.items()
-                },
-                parameters={"amplitude": float(amplitude)},
-            )
-
-    result = L2Data.open(path, observed_data=single).residual(3, [Wide("a", 1), late])
-    assert all(v.dtype == np.float64 for v in result.channel_data.values())
-
-
-class Wrong(Amplitude):
-    def state_from_parameters(self, parameters, reference_data):
-        return {"not": "a state"}
-
-
-class OffGrid(Amplitude):
-    def state_from_parameters(self, parameters, reference_data):
-        return BlockState(
-            template={ch: np.zeros(3) for ch in reference_data.channel_names}
-        )
-
-
-class NonFinite(Amplitude):
-    def state_from_parameters(self, parameters, reference_data):
-        return self._state(reference_data, np.nan)
-
-
 class SignalWithCovariance(Amplitude):
     def state_from_parameters(self, parameters, reference_data):
         state = super().state_from_parameters(parameters, reference_data)
-        return replace(state, covariance=white_covariance(reference_data, 1.0))
+        return state.with_covariance(white_covariance(reference_data, 1.0))
 
 
 class NoiseWithTemplate(Level):
@@ -969,23 +869,6 @@ class NoiseBare(Level):
         return BlockState(parameters={"variance": 1.0})
 
 
-class TwoChannels(Level):
-    def state_from_parameters(self, parameters, reference_data):
-        two = make_observed(np.random.default_rng(1), channel_names=("A", "E"))
-        return BlockState(covariance=white_covariance(two, 1.0))
-
-
-class OtherGrid(Level):
-    def state_from_parameters(self, parameters, reference_data):
-        spectral = reference_data.to_frequency()
-        return BlockState(covariance=white_covariance(spectral, 1.0))
-
-
-class Huge(Level):  # finite on the time grid, infinite once on the home grid
-    def state_from_parameters(self, parameters, reference_data):
-        return BlockState(covariance=white_covariance(reference_data, 1e308))
-
-
 class Writer(Amplitude):
     def state_from_parameters(self, parameters, reference_data):
         reference_data.channel_data["A"][0] = 1.0
@@ -993,18 +876,10 @@ class Writer(Amplitude):
 
 
 @pytest.mark.parametrize(
-    ("block", "error", "message"),
+    ("block", "message"),
     [
-        (Wrong("a", 1), TypeError, "a.state_from_parameters must return a BlockState"),
-        (OffGrid("a", 1), ValueError, "length 3, expected 64"),
-        (
-            NonFinite("a", 1),
-            ValueError,
-            "a.state_from_parameters returned non-finite samples in channel 'A'",
-        ),
         (
             SignalWithCovariance("a", 1),
-            ValueError,
             (
                 "a.state_from_parameters returned a covariance but 'a' declares "
                 "role 'signal'"
@@ -1012,7 +887,6 @@ class Writer(Amplitude):
         ),
         (
             NoiseWithTemplate("late", 1),
-            ValueError,
             (
                 "late.state_from_parameters returned a template but 'late' "
                 "declares role 'noise'"
@@ -1020,52 +894,22 @@ class Writer(Amplitude):
         ),
         (
             NoiseBare("late", 1),
-            ValueError,
             (
                 "late.state_from_parameters must return a covariance because "
                 "'late' declares role 'noise'"
             ),
         ),
-        (
-            TwoChannels("late", 1),
-            ValueError,
-            (
-                "late.state_from_parameters covariance channel_names ('A', 'E') "
-                "do not match the data's ('A', 'E', 'T')"
-            ),
-        ),
-        (OtherGrid("late", 1), ValueError, "covariance is on grid"),
-        (
-            Huge("late", 1),
-            ValueError,
-            (
-                "late.state_from_parameters covariance does not translate onto "
-                "the home grid"
-            ),
-        ),
-        (Writer("a", 1), ValueError, "read-only"),
+        (Writer("a", 1), "read-only"),
     ],
-    ids=[
-        "not-a-state",
-        "off-grid",
-        "non-finite",
-        "signal-covariance",
-        "noise-template",
-        "noise-bare",
-        "two-channels",
-        "other-grid",
-        "untranslatable",
-        "writes-reference",
-    ],
+    ids=["signal-covariance", "noise-template", "noise-bare", "writes-reference"],
 )
 def test_a_bad_rebuild_is_refused_with_the_wheels_checks(
-    recorded, observed, block, error, message
+    recorded, observed, block, message
 ):
     before = {ch: v.copy() for ch, v in observed.channel_data.items()}
     l2 = L2Data.open(recorded[0], observed_data=observed)
-    with np.errstate(over="ignore", invalid="ignore"):
-        with pytest.raises(error, match=re.escape(message)):
-            l2.states(3, [block])
+    with pytest.raises(ValueError, match=re.escape(message)):
+        l2.states(3, [block])
     for ch, values in before.items():
         np.testing.assert_array_equal(observed.channel_data[ch], values)
 

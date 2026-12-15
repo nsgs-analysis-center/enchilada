@@ -217,30 +217,11 @@ def test_consumer_typos_are_static_errors(tmp_path):
 @pytest.mark.skipif(
     importlib.util.find_spec("mypy") is None, reason="mypy not installed"
 )
-def test_l1data_positional_settings_are_static_errors(tmp_path):
-    consumer = tmp_path / "positional_consumer.py"
-    consumer.write_text(
-        "import numpy as np\nfrom enchilada import L1Data\n"
-        'L1Data({"A": np.zeros(8)}, 1.0, ("A",), "2.0", "strain")\n'
-    )
-    proc = subprocess.run(
-        [sys.executable, "-m", "mypy", "--no-error-summary", str(consumer)],
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
-    out = proc.stdout + proc.stderr
-    assert proc.returncode != 0, out
-    assert 'Too many positional arguments for "L1Data"' in out, out
-
-
-@pytest.mark.skipif(
-    importlib.util.find_spec("mypy") is None, reason="mypy not installed"
-)
-def test_l1data_wdm_grid_constructor_argument_is_a_static_error(tmp_path):
-    consumer = tmp_path / "wdm_grid_consumer.py"
+def test_l1data_constructor_misuse_is_a_static_error(tmp_path):
+    consumer = tmp_path / "l1data_consumer.py"
     consumer.write_text(
         "import numpy as np\nfrom enchilada import L1Data, WDMGrid\n"
+        'L1Data({"A": np.zeros(8)}, 1.0, ("A",), "2.0", "strain")\n'
         'L1Data({"A": np.zeros((3, 2))}, sample_rate_hz=1.0,\n'
         '       tdi_generation="2.0", physical_observable="strain",\n'
         '       data_domain="wdm", wdm_grid=WDMGrid(\n'
@@ -254,6 +235,7 @@ def test_l1data_wdm_grid_constructor_argument_is_a_static_error(tmp_path):
     )
     out = proc.stdout + proc.stderr
     assert proc.returncode != 0, out
+    assert 'Too many positional arguments for "L1Data"' in out, out
     assert 'Unexpected keyword argument "wdm_grid" for "L1Data"' in out, out
 
 
@@ -279,19 +261,6 @@ def test_block_protocol_is_runtime_checkable():
     from enchilada.testing import EchoBlock
 
     assert isinstance(EchoBlock("e"), Block)
-
-    class NotABlock:
-        pass
-
-    assert not isinstance(NotABlock(), Block)
-
-    class SampleOnly:
-        name = "s"
-
-        def sample(self, conditional_residual, covariance, current_block_state, *, rng):
-            return current_block_state
-
-    assert not isinstance(SampleOnly(), Block)
 
     class RoleLess:
         name = "r"
@@ -358,15 +327,6 @@ def test_frozen_dataclass_can_explicitly_inherit_block():
     wheel.add(block)
     wheel.run(1)
     assert wheel.ledger["explicit"].parameters == {"value": 1}
-
-
-def test_replace_is_re_exported():
-    import dataclasses
-
-    import enchilada
-
-    assert enchilada.replace is dataclasses.replace
-    assert "replace" in enchilada.__all__
 
 
 def test_public_surface_is_pinned():

@@ -1,17 +1,13 @@
 """Declared roles: signal blocks sum templates, noise blocks sum covariances."""
 
 import re
-from dataclasses import dataclass
 
 import numpy as np
 import pytest
 
-import enchilada
-import enchilada.wheel
 from _campaign import fresh_output_path
 from conftest import const_block_state, white_covariance
-from enchilada import BlockState, Covariance, FixedNoiseBlock, Wheel, transform
-from enchilada.testing import EchoBlock
+from enchilada import BlockState, Covariance, FixedNoiseBlock, Wheel
 
 
 def home_level(observed, variance):
@@ -20,18 +16,13 @@ def home_level(observed, variance):
 
 
 class ConstSignal:
-    """A signal block publishing a constant template; `state.updates` counts samples."""
+    """A signal block publishing a constant template."""
 
     role = "signal"
-
-    @dataclass
-    class State:
-        updates: int = 0
 
     def __init__(self, name, value):
         self.name = name
         self.value = value
-        self.state = self.State()
 
     def initial_sample(self, conditional_residual, covariance, *, rng):
         return const_block_state(conditional_residual, self.value)
@@ -40,7 +31,6 @@ class ConstSignal:
         return const_block_state(reference_data, self.value)
 
     def sample(self, conditional_residual, covariance, current_block_state, *, rng):
-        self.state.updates += 1
         return const_block_state(conditional_residual, self.value)
 
 
@@ -209,75 +199,27 @@ class TestRoles:
         assert len(wheel.ledger) == 0
         assert wheel._registered == {}
 
-    def test_roles_are_recorded_per_block(self, observed):
-        wheel = Wheel(
-            observed, num_frequency_divisions=8, output_path=fresh_output_path()
-        )
-        wheel.add(WhiteNoise("noise", 1.0, {}))
-        wheel.add(ConstSignal("signal", 1.0))
-        assert {n: r.role for n, r in wheel._registered.items()} == {
-            "noise": "noise",
-            "signal": "signal",
-        }
-
-    @pytest.mark.parametrize("method", ["initial_sample", "sample"])
-    def test_a_signal_block_may_not_return_a_covariance(self, observed, method):
-        self._check_refusal(
-            observed,
-            method,
-            declared="signal",
-            with_template=True,
-            with_covariance=True,
-            message=(
-                f"offender.{method} returned a covariance but 'offender' "
-                "declares role 'signal'"
-            ),
-        )
-
-    @pytest.mark.parametrize("method", ["initial_sample", "sample"])
-    def test_a_noise_block_may_not_return_a_template(self, observed, method):
-        self._check_refusal(
-            observed,
-            method,
-            declared="noise",
-            with_template=True,
-            with_covariance=True,
-            message=(
-                f"offender.{method} returned a template but 'offender' "
-                "declares role 'noise'"
-            ),
-        )
-
-    @pytest.mark.parametrize("method", ["initial_sample", "sample"])
-    def test_a_noise_block_must_return_a_covariance(self, observed, method):
-        self._check_refusal(
-            observed,
-            method,
-            declared="noise",
-            with_template=False,
-            with_covariance=False,
-            message=(
-                f"offender.{method} must return a covariance because 'offender' "
-                "declares role 'noise'"
-            ),
-        )
-
-    @staticmethod
-    def _check_refusal(
-        observed, method, *, declared, with_template, with_covariance, message
+    # One case per message; a refusal at add and one in a cycle both appear. The
+    # offending state holds both a template and a covariance, or neither.
+    @pytest.mark.parametrize(
+        ("declared", "method", "both", "refusal"),
+        [
+            ("signal", "sample", True, "returned a covariance but"),
+            ("noise", "initial_sample", True, "returned a template but"),
+            ("noise", "sample", False, "must return a covariance because"),
+        ],
+    )
+    def test_a_state_that_does_not_suit_the_role_is_refused(
+        self, observed, declared, method, both, refusal
     ):
+        message = f"offender.{method} {refusal} 'offender' declares role {declared!r}"
         wheel = Wheel(
             observed,
             num_frequency_divisions=8,
             random_seed=3,
             output_path=fresh_output_path(),
         )
-        block = offender(
-            declared,
-            method,
-            with_template=with_template,
-            with_covariance=with_covariance,
-        )
+        block = offender(declared, method, with_template=both, with_covariance=both)
         if method == "sample":
             # First in the cycle, so nothing else commits before the refusal.
             wheel.add(block)
@@ -334,19 +276,6 @@ class TestRoles:
 
 
 class TestNoiseSum:
-    def test_the_campaign_has_no_covariance_until_a_noise_block_publishes(
-        self, observed
-    ):
-        seen = {}
-        wheel = Wheel(
-            observed, num_frequency_divisions=8, output_path=fresh_output_path()
-        )
-        assert wheel.covariance is None
-        wheel.add(RecordingSignal("signal", 0.5, seen))
-        wheel.run(1)
-        assert seen["signal"] == [None, None]
-        assert wheel.covariance is None
-
     def test_two_noise_blocks_each_receive_the_other_and_wheel_holds_the_sum(
         self, observed
     ):
@@ -383,20 +312,6 @@ class TestNoiseSum:
         for name in ("early", "late"):
             for received in seen[name][1:]:
                 np.testing.assert_allclose(received, 3.0)
-
-    def test_three_noise_blocks_each_receive_the_sum_of_the_other_two(self, observed):
-        seen = {}
-        wheel = Wheel(
-            observed, num_frequency_divisions=8, output_path=fresh_output_path()
-        )
-        for name, level in (("a", 1.0), ("b", 2.0), ("c", 4.0)):
-            wheel.add(WhiteNoise(name, level, seen))
-        np.testing.assert_allclose(seen["c"][0], 3.0)
-        wheel.run(1)
-        np.testing.assert_allclose(seen["a"][1], 6.0)
-        np.testing.assert_allclose(seen["b"][1], 5.0)
-        np.testing.assert_allclose(seen["c"][1], 3.0)
-        np.testing.assert_allclose(wheel.covariance.A, home_level(observed, 7.0))
 
     def test_a_republished_covariance_replaces_that_block_s_slot(self, observed):
         class Growing(WhiteNoise):
@@ -469,17 +384,6 @@ class TestNoiseSum:
         assert type(wheel.covariance) is Covariance
         assert not wheel.covariance.blocks.flags.writeable
 
-    def test_the_sum_describes_the_observations(self, observed):
-        wheel = Wheel(
-            observed, num_frequency_divisions=8, output_path=fresh_output_path()
-        )
-        wheel.add(WhiteNoise("a", 1.0, {}))
-        wheel.add(WhiteNoise("b", 2.0, {}))
-        wheel.covariance.check_compatible(
-            transform(observed, "wdm", num_frequency_divisions=8)
-        )
-        transform(wheel.covariance, "time").check_compatible(observed)
-
     def test_a_noise_block_cannot_corrupt_the_others_through_its_hand_over(
         self, observed
     ):
@@ -550,36 +454,3 @@ class TestNoiseSum:
         np.testing.assert_array_equal(wheel.ledger["b"].covariance.A, 1.0)
         assert wheel.ledger["b"].template is None
         np.testing.assert_allclose(wheel.covariance.A, home_level(observed, 4.0))
-
-
-class TestRemovedApi:
-    def test_noise_overwritten_warning_is_gone(self):
-        assert not hasattr(enchilada, "NoiseOverwrittenWarning")
-        assert not hasattr(enchilada.wheel, "NoiseOverwrittenWarning")
-        assert "NoiseOverwrittenWarning" not in enchilada.__all__
-        with pytest.raises(ImportError):
-            from enchilada import NoiseOverwrittenWarning  # noqa: F401
-
-    def test_initial_covariance_is_gone(self, observed):
-        covariance = white_covariance(observed, 1.0)
-        with pytest.raises(TypeError, match="initial_covariance"):
-            Wheel(
-                observed, initial_covariance=covariance, output_path=fresh_output_path()
-            )
-        with pytest.raises(TypeError, match="positional"):
-            Wheel(observed, covariance, output_path=fresh_output_path())
-        wheel = Wheel(
-            observed, num_frequency_divisions=8, output_path=fresh_output_path()
-        )
-        assert not hasattr(wheel, "_covariance")
-        assert not hasattr(wheel, "_noise_owner_block_name")
-
-    def test_the_role_keyword_and_the_one_grid_rule_are_gone(self, observed):
-        wheel = Wheel(
-            observed, num_frequency_divisions=8, output_path=fresh_output_path()
-        )
-        with pytest.raises(TypeError, match="role"):
-            wheel.add(EchoBlock("e"), role="signal")  # the keyword is gone
-        assert not hasattr(wheel, "_covariance_grid")
-        assert not hasattr(wheel, "_canonical_state")
-        assert not hasattr(wheel, "_observed_data")

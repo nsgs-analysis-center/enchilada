@@ -33,20 +33,6 @@ def _blocks():
     ]
 
 
-def test_the_readme_has_blocks_to_check():
-    """Guard the regex itself: a fence-syntax change must not silently cycle
-    this whole module into a no-op that passes."""
-    blocks = _blocks()
-    assert len(blocks) >= 3
-    assert sum(runnable for _, runnable, _ in blocks) >= 1
-
-
-@pytest.mark.parametrize("index", [i for i, _, _ in _blocks()])
-def test_every_block_parses(index):
-    _, _, body = _blocks()[index]
-    ast.parse(body)  # SyntaxError is the failure
-
-
 # Public callables a README block may invoke, by the name it is called under.
 _CALLABLES = {
     "BlockState": BlockState,
@@ -71,37 +57,40 @@ def _keyword_targets():
     return targets
 
 
-@pytest.mark.parametrize("index", [i for i, _, _ in _blocks()])
-def test_calls_into_enchilada_use_real_keywords(index):
+def test_every_block_parses_and_calls_enchilada_with_real_keywords():
     """A renamed parameter leaves the README compiling but wrong. Check the
     keywords against the live signatures instead of trusting prose."""
-    _, _, body = _blocks()[index]
+    blocks = _blocks()
+    # Guard the regex itself: a fence-syntax change must not silently turn this
+    # test into a no-op that passes.
+    assert len(blocks) >= 3
     targets = _keyword_targets()
-
-    for node in ast.walk(ast.parse(body)):
-        if not isinstance(node, ast.Call) or not node.keywords:
-            continue
-        func = node.func
-        name = (
-            func.id
-            if isinstance(func, ast.Name)
-            else func.attr
-            if isinstance(func, ast.Attribute)
-            else None
-        )
-        target = targets.get(name)
-        if target is None:
-            continue
-        params = inspect.signature(target).parameters
-        if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
-            continue
-        for kw in node.keywords:
-            if kw.arg is None:  # **kwargs at the call site
+    for index, _, body in blocks:
+        # A SyntaxError names the block.
+        for node in ast.walk(ast.parse(body, filename=f"README block {index}")):
+            if not isinstance(node, ast.Call) or not node.keywords:
                 continue
-            assert kw.arg in params, (
-                f"README block {index}: {name}(...) passes {kw.arg!r}, which is "
-                f"not a parameter of {target!r}. Signature: {list(params)}"
+            func = node.func
+            name = (
+                func.id
+                if isinstance(func, ast.Name)
+                else func.attr
+                if isinstance(func, ast.Attribute)
+                else None
             )
+            target = targets.get(name)
+            if target is None:
+                continue
+            params = inspect.signature(target).parameters
+            if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+                continue
+            for kw in node.keywords:
+                if kw.arg is None:  # **kwargs at the call site
+                    continue
+                assert kw.arg in params, (
+                    f"README block {index}: {name}(...) passes {kw.arg!r}, which "
+                    f"is not a parameter of {target!r}. Signature: {list(params)}"
+                )
 
 
 @pytest.mark.parametrize(
