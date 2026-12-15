@@ -16,7 +16,6 @@ stored ``A2``/``E2``/``T2`` equal the orthonormal combination of
 campaign may load either triple.
 
 `write_mojito_l1` writes the channels of a time series in the same layout.
-Reads and writes with h5py, a core dependency.
 """
 
 from __future__ import annotations
@@ -64,19 +63,25 @@ def _resolve_window(
     return first, count
 
 
-def _check_length(file: h5py.File, dataset: str, size: int) -> None:
-    """Refuse a dataset whose length disagrees with the ``size`` attribute.
+def _dataset(file: h5py.File, dataset: str, size: int) -> h5py.Dataset:
+    """The dataset, refused when missing or not of the ``size`` attribute's length.
 
     h5py clips a slice that runs past a dataset's end, so an unchecked short
     dataset would return fewer samples than asked for, or leave samples of the
     window unflagged. Reads only the shape metadata, no data.
     """
+    if dataset not in file:
+        raise ValueError(
+            f"{file.filename} has no dataset {dataset}; the tdis group holds "
+            f"{sorted(file['tdis'])}"
+        )
     shape = file[dataset].shape
     if shape != (size,):
         raise ValueError(
             f"{dataset} has shape {shape} but tdis/sampling says size = {size}; "
             f"the file is inconsistent"
         )
+    return file[dataset]
 
 
 def load_mojito_l1(
@@ -156,13 +161,8 @@ def load_mojito_l1(
                 f"frequency in Hz, got {laser_frequency_hz}"
             )
         window = slice(first, first + count)
-        if "tdis/tdi_flags" not in file:
-            raise ValueError(
-                f"{file_path} has no dataset tdis/tdi_flags; the tdis group holds "
-                f"{sorted(file['tdis'])}"
-            )
-        _check_length(file, "tdis/tdi_flags", size)
-        flagged = np.flatnonzero(np.asarray(file["tdis/tdi_flags"][window]))
+        flags = _dataset(file, "tdis/tdi_flags", size)[window]
+        flagged = np.flatnonzero(np.asarray(flags))
         if flagged.size:
             raise ValueError(
                 f"{flagged.size} of {count} samples in the window carry a nonzero "
@@ -171,14 +171,8 @@ def load_mojito_l1(
             )
         channel_data: dict[str, np.ndarray] = {}
         for name in channels:
-            dataset = f"tdis/{name}2"
-            if dataset not in file:
-                raise ValueError(
-                    f"{file_path} has no dataset {dataset}; the tdis group holds "
-                    f"{sorted(file['tdis'])}"
-                )
-            _check_length(file, dataset, size)
-            values = np.asarray(file[dataset][window], dtype=np.float64)
+            values = _dataset(file, f"tdis/{name}2", size)[window]
+            values = np.asarray(values, dtype=np.float64)
             values /= laser_frequency_hz  # Hz -> fractional frequency
             channel_data[name] = values
     ephemeris = (

@@ -181,9 +181,7 @@ class L1Data:
             )
         if self.channel_names is None:
             object.__setattr__(self, "channel_names", tuple(self.channel_data))
-        if isinstance(self.channel_names, (list, tuple)) and not isinstance(
-            self.channel_names, tuple
-        ):
+        if isinstance(self.channel_names, list):
             # Store channel names as an immutable sequence for grid comparisons.
             object.__setattr__(self, "channel_names", tuple(self.channel_names))
         if not isinstance(self.channel_names, tuple):
@@ -231,11 +229,8 @@ class L1Data:
         if self.num_time_samples == 0:  # sentinel: not supplied
             if self.data_domain == "time":
                 object.__setattr__(self, "num_time_samples", int(first.shape[0]))
-            elif self.data_domain == "wdm":
-                assert self.wdm_grid is not None
-                object.__setattr__(
-                    self, "num_time_samples", self.wdm_grid.num_time_samples
-                )
+            elif grid is not None:
+                object.__setattr__(self, "num_time_samples", grid.num_time_samples)
             else:
                 n_bins = int(first.shape[0])
                 raise ValueError(

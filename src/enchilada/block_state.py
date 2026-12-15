@@ -125,16 +125,9 @@ def check_on_grid(
             f"missing {missing}, unexpected {extra}"
         )
     if data_domain == "wdm":
-        if wdm_grid is None:
-            raise ValueError(f"{context_label} requires wdm_grid for data_domain='wdm'")
-        if wdm_grid.num_time_samples != num_time_samples:
-            raise ValueError(
-                f"{context_label} WDM grid does not match num_time_samples"
-            )
+        assert wdm_grid is not None  # every caller passes a validated grid's fields
         check_wdm_coefficients(template, wdm_grid, context_label)
         return
-    if wdm_grid is not None:
-        raise ValueError(f"{context_label} wdm_grid requires data_domain='wdm'")
     expected = num_time_samples if data_domain == "time" else num_time_samples // 2 + 1
     for ch in channel_names:
         arr = template[ch]

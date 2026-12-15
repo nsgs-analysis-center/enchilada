@@ -429,8 +429,6 @@ class Covariance:
         matrix = AET_FROM_XYZ if basis == "AET" else AET_FROM_XYZ.T
         rotated = np.einsum("ai,bj,ij...->ab...", matrix, matrix, ordered)
         rotated = 0.5 * (rotated + np.conj(np.swapaxes(rotated, 0, 1)))
-        for index in range(len(target)):
-            rotated[index, index] = rotated[index, index].real
         try:
             return Covariance(rotated, channel_names=target, grid=self.grid)
         except ValueError as exc:

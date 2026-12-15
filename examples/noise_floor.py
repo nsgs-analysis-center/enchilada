@@ -4,22 +4,12 @@ The campaign registers two noise blocks, each declaring role = "noise".
 FixedNoiseBlock publishes the known instrument floor on every call;
 ExcessNoiseBlock samples an extra white-noise variance with a Metropolis random
 walk in log-variance. Wheel hands the excess block the floor as its `covariance`
-(the sum over the other noise blocks, translated onto the block's time grid) and
-keeps the campaign covariance equal to floor + excess on its WDM home grid,
-which a signal block registered on any grid would receive translated onto its
-own.
-
-The likelihood is a Gaussian likelihood of time-domain data with independent
-channels: each time sample is an independent real Gaussian whose variance is in
-per-sample units, and cross-channel terms are not modelled. On Fourier
-observations the excess block must therefore be registered with
-data_domain="time"; the floor may be published on any grid, since Wheel
-translates it onto the home grid and hands it to the excess block translated
-onto that time grid (exact for a white floor). One excess variance is shared
-across all channels. ExcessNoiseBlock refuses a None floor, so it must be
-registered after another noise block. The Wheel records both blocks in a
-campaign folder and the excess-variance chain is read back from it with
-`wheel.l2_data`. Run with:
+(the sum over the other noise blocks, translated onto the block's time grid,
+exactly for a white floor) and keeps the campaign covariance equal to floor +
+excess on its WDM home grid, which a signal block registered on any grid would
+receive translated onto its own. The Wheel records both blocks in a campaign
+folder and the excess-variance chain is read back from it with `wheel.l2_data`.
+Run with:
 
     uv run --no-sync python examples/noise_floor.py
 """
@@ -33,6 +23,16 @@ import numpy as np
 from enchilada import BlockState, Covariance, FixedNoiseBlock, L1Data, Wheel, transform
 
 TRUTH = {"floor": 0.25, "excess": 0.75}
+
+
+def white_noise(data: L1Data, variance: float) -> Covariance:
+    """White noise of `variance` per time sample, independent in every channel."""
+    if data.data_domain != "time":
+        raise ValueError("ExcessNoiseBlock requires time-domain data")
+    return Covariance.like(
+        data,
+        {ch: np.full(data.num_time_samples, variance) for ch in data.channel_names},
+    )
 
 
 class ExcessNoiseBlock:
@@ -77,32 +77,20 @@ class ExcessNoiseBlock:
         self.low, self.high = low, high
         self.step, self.steps_per_call = step, steps_per_call
 
-    @staticmethod
-    def _own(conditional_residual: L1Data, variance: float) -> Covariance:
-        if conditional_residual.data_domain != "time":
-            raise ValueError("ExcessNoiseBlock requires time-domain data")
-        return Covariance.like(
-            conditional_residual,
-            {
-                ch: np.full(conditional_residual.num_time_samples, variance)
-                for ch in conditional_residual.channel_names
-            },
-        )
-
     def state_from_parameters(
         self, parameters: dict[str, Any], reference_data: L1Data
     ) -> BlockState:
         """The block's own covariance at the given variance on the time grid."""
         variance = float(parameters["variance"])
         return BlockState(
-            covariance=self._own(reference_data, variance),
+            covariance=white_noise(reference_data, variance),
             parameters={"variance": variance},
         )
 
     def _log_likelihood(
         self, conditional_residual: L1Data, floor: Covariance, variance: float
     ) -> float:
-        total = floor + self._own(conditional_residual, variance)
+        total = floor + white_noise(conditional_residual, variance)
         value = 0.0
         for ch, residual in conditional_residual.channel_data.items():
             total_variance = total.pair(ch, ch)
@@ -118,13 +106,8 @@ class ExcessNoiseBlock:
                 "ExcessNoiseBlock adds to another noise block's covariance; "
                 "register the floor (for instance a FixedNoiseBlock) first"
             )
-        channels = covariance.channel_names
-        if any(
-            np.any(covariance.pair(first, second) != 0)
-            for first in channels
-            for second in channels
-            if first != second
-        ):
+        names = covariance.channel_names
+        if np.any([covariance.pair(a, b) for a in names for b in names if a != b]):
             raise ValueError("ExcessNoiseBlock requires uncorrelated channels")
         return covariance
 
@@ -151,7 +134,7 @@ class ExcessNoiseBlock:
         rng: np.random.Generator,
     ) -> BlockState:
         """Advance a Metropolis random walk in log-variance against the residual."""
-        # _own repeats this check, but a frequency-domain residual with a None
+        # white_noise repeats this check, but a frequency-domain residual with a None
         # floor should report the domain error before the missing floor.
         if conditional_residual.data_domain != "time":
             raise ValueError("ExcessNoiseBlock requires time-domain data")
@@ -203,13 +186,7 @@ def run_example(
     # Seed the campaign from a child of the observation seed so registration and
     # sampling never replay the observation-noise draws.
     campaign_seed = np.random.SeedSequence(seed).spawn(1)[0]
-    floor = Covariance.like(
-        observed,
-        {
-            ch: np.full(observed.num_time_samples, TRUTH["floor"])
-            for ch in observed.channel_names
-        },
-    )
+    floor = white_noise(observed, TRUTH["floor"])
     with tempfile.TemporaryDirectory() as directory:
         with Wheel(
             observed,

@@ -9,9 +9,6 @@ interpolates tabulated positions with cubic splines.
 ``compute_position()`` method. `from_hdf5` reads an ephemeris file; `from_arrays`
 accepts in-memory tables. Positions use ecliptic Cartesian metres; loaders rotate
 equatorial input when ``coordinate_frame="equatorial"``.
-
-NumericOrbit interpolates with SciPy, a core dependency; its HDF5 loader
-reads with h5py, a core dependency.
 """
 
 from __future__ import annotations
@@ -40,12 +37,7 @@ class Orbit(Protocol):
         transfer_frequency_hz: Transfer frequency in Hz, conventionally
             ``c / (2 pi nominal_arm_length_m)``.
 
-    Method:
-        positions(times_gps): spacecraft positions at absolute GPS times on the
-            same clock as the data. Returns ``(x, y, z)`` in ecliptic metres,
-            with spacecraft on the first axis and query dimensions following.
-
-    Implementations must cover ``start_time_gps + n*dt`` for
+    Implementations of `positions` must cover ``start_time_gps + n*dt`` for
     ``n = 0, ..., num_time_samples - 1`` and reject out-of-domain queries.
     Blocks using retarded times need additional coverage for their delays.
     Tabulated implementations should expose inclusive ``time_range_gps`` bounds,

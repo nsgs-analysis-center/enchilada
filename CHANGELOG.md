@@ -244,6 +244,11 @@ All notable changes to enchilada are documented here. The format follows
 - `L1Data` now rejects a bool or non-real `sample_rate_hz` with `TypeError` at
   construction, matching `Grid`.
 
+### Fixed
+
+- `examples/create_block.ipynb` no longer tells readers to pass WDM
+  observations to the Wheel, which refuses them.
+
 ### Removed
 
 - The full form, `form`, the module constant `FORMS`, the derived-basis cache

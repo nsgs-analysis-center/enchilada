@@ -28,7 +28,7 @@ class FixedLISANoise:
     def __init__(self, minimum_frequency_hz: float = 1e-5):
         self.minimum_frequency_hz = minimum_frequency_hz
 
-    def psd(self, f, channel=None):
+    def psd(self, f):
         from lisatools.sensitivity import A1TDISens, get_sensitivity
 
         floored = np.maximum(np.asarray(f, dtype=float), self.minimum_frequency_hz)
@@ -65,12 +65,6 @@ def scatter(start_ind, cols, n_rfft, chans):
     for ch in chans:
         out[ch][start_ind : start_ind + len(cols[ch])] = cols[ch]
     return out
-
-
-def inner(d, h, S, band, df):
-    """Noise-weighted squared residual norm ``4 df sum |d-h|^2 / S`` over a band."""
-    r = d[band] - h
-    return 4.0 * df * np.sum((np.abs(r) ** 2) / S[band]).real
 
 
 # ---------------------------------------------------------------- data generation
@@ -111,7 +105,8 @@ def inject_gb(truth, angles, Tobs, dt, n_samples, channels, noise, NB=128, seed=
         tdi[ch] = signal[ch] + draw
 
     band = slice(si, si + NB)
-    snr = np.sqrt(sum(inner(np.zeros(n_rfft), h, S, band, df) for h in (hA, hE)))
+    # The optimal SNR: rho^2 = 4 df sum |h|^2 / S over the template's band.
+    snr = np.sqrt(sum(4.0 * df * np.sum(np.abs(h) ** 2 / S[band]) for h in (hA, hE)))
     return tdi, {"band": band, "signal": signal, "snr": snr, "start_ind": si}
 
 
@@ -156,8 +151,6 @@ class GBBlock:
         random_state: tuple | None = None
         samples: np.ndarray = field(default_factory=lambda: np.empty((0, 4)))
         updates: int = 0
-        sampler: str = "Eryn"
-        representative: str = "first walker"
 
     def __init__(
         self,
@@ -207,11 +200,8 @@ class GBBlock:
                 "frequency-domain covariance on the data grid"
             ) from exc
         channels = conditional_residual.channel_names
-        if any(
-            np.any(covariance.pair(first, second))
-            for first in channels
-            for second in channels
-            if first != second
+        if np.any(
+            [covariance.pair(a, b) for a in channels for b in channels if a != b]
         ):
             raise ValueError(
                 f"{self.name}: this likelihood requires uncorrelated channels"

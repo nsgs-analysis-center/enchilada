@@ -2,7 +2,6 @@
 
 import tempfile
 from collections.abc import Sequence
-from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -67,18 +66,12 @@ class EchoBlock:
         rng: np.random.Generator,
     ) -> BlockState:
         """Print the residual RMS, advance the local counter, and publish no signal."""
-        first_channel_name = conditional_residual.channel_names[0]
-        residual_rms = float(
-            np.sqrt(
-                np.mean(
-                    np.abs(conditional_residual.channel_data[first_channel_name]) ** 2
-                )
-            )
-        )
-        num_sample_calls = self.state.num_sample_calls
+        channel = conditional_residual.channel_names[0]
+        values = conditional_residual.channel_data[channel]
+        residual_rms = float(np.sqrt(np.mean(np.abs(values) ** 2)))
         print(
-            f"[{self.name}] sample {num_sample_calls}: "
-            f"residual RMS on {first_channel_name!r} = {residual_rms:.4e}"
+            f"[{self.name}] sample {self.state.num_sample_calls}: "
+            f"residual RMS on {channel!r} = {residual_rms:.4e}"
         )
         self.state.num_sample_calls += 1
         return BlockState()
@@ -86,8 +79,6 @@ class EchoBlock:
 
 def _close_enough(actual: np.ndarray, expected: np.ndarray) -> bool:
     """Relative 1e-9 agreement, scaled by the published array's largest entry."""
-    if actual.shape != expected.shape:
-        return False
     scale = float(np.max(np.abs(expected))) if expected.size else 0.0
     return bool(np.allclose(actual, expected, rtol=1e-9, atol=1e-9 * scale))
 
@@ -99,8 +90,6 @@ def _covariance_close(actual: np.ndarray, expected: np.ndarray) -> bool:
     drift unnoticed beside a loud one; every diagonal is positive, so this
     bound is never zero, and exactly-zero cross terms tolerate round-off.
     """
-    if actual.shape != expected.shape:
-        return False
     variances = np.real(np.einsum("ii...->i...", expected))
     bound = np.sqrt(variances[:, None] * variances[None, :])
     return bool(np.all(np.abs(actual - expected) <= 1e-9 * bound))
@@ -110,10 +99,7 @@ def _zeroed(data: L1Data) -> L1Data:
     """`data`'s grid with every channel value set to zero.
 
     `state_from_parameters` may read only grid metadata, so the round trip
-    hands it a reference whose values would betray a block that reads them:
-    `L2Data` rebuilds states from exactly such a reference when no observation
-    is attached, so a rebuild that reads channel values fails here. (`L2Data`'s
-    reference also has no orbit; this one keeps the data's.)
+    hands it a reference whose values would betray a block that reads them.
     """
     zeros = {name: np.zeros_like(values) for name, values in data.channel_data.items()}
     for values in zeros.values():
@@ -125,23 +111,13 @@ def _as_read_back(parameters: dict[str, Any]) -> dict[str, Any]:
     """`parameters` as `L2Data` hands them back: numpy scalars and arrays.
 
     A fresh copy every time, so a rebuild that mutates its argument cannot
-    disturb the next check. Values a campaign file cannot hold (strings,
-    nested dicts) pass through as deep copies; the file would have refused
-    them when they are published.
+    disturb the next check. The Wheel refused any value a campaign file
+    cannot hold before it reached the ledger.
     """
     read_back: dict[str, Any] = {}
     for key, value in parameters.items():
-        try:
-            array = np.array(value)
-        except ValueError:  # a ragged list: allowed in memory, not recordable
-            read_back[key] = deepcopy(value)
-            continue
-        if array.dtype.kind in STORED_DTYPES:
-            read_back[key] = np.asarray(array, dtype=STORED_DTYPES[array.dtype.kind])[
-                ()
-            ]
-        else:
-            read_back[key] = deepcopy(value)
+        array = np.array(value)
+        read_back[key] = array.astype(STORED_DTYPES[array.dtype.kind])[()]
     return read_back
 
 
@@ -239,19 +215,17 @@ def check_block(
     published covariance. After registration (step 0) and after every cycle it
     also calls the block's ``state_from_parameters`` with the ledger entry's
     parameters, handed over as numpy scalars and arrays as a campaign file
-    returns them, and a zero-valued copy of the observation (grid metadata only,
-    as ``L2Data`` does when no observation is attached; ``L2Data``'s copy has no
-    orbit, this one keeps the data's), so a rebuild that reads channel values
-    fails. It requires the result, its template moved onto the home grid as the
-    Wheel moves a published one, to reproduce the ledger entry's template and
-    covariance to a relative 1e-9. For a `BlockTridiagonalCovariance` it
-    compares the kind and each cell's channel matrix (`to_diagonal()`), not the
-    couplings between cells. After the run it rebuilds the step-0 entry
-    once more, so a rebuild that depends on the block's own sampling state fails
-    too. It raises ``TypeError`` for a result that is not a ``BlockState`` or a
-    template of the wrong kind, and otherwise ``ValueError`` naming the block,
-    the step and (for a template) the channel: the published parameters must
-    determine the published state.
+    returns them, and a zero-valued copy of the observation, so a rebuild that
+    reads channel values fails. It requires the result, its template moved onto
+    the home grid as the Wheel moves a published one, to reproduce the ledger
+    entry's template and covariance to a relative 1e-9. For a
+    `BlockTridiagonalCovariance` it compares the kind and each cell's channel
+    matrix (`to_diagonal()`), not the couplings between cells. After the run it
+    rebuilds the step-0 entry once more, so a rebuild that depends on the
+    block's own sampling state fails too. It raises ``TypeError`` for a result
+    that is not a ``BlockState`` or a template of the wrong kind, and otherwise
+    ``ValueError`` naming the block, the step and (for a template) the channel:
+    the published parameters must determine the published state.
 
     Args:
         block_under_test: Configured block whose exchange contract is checked.

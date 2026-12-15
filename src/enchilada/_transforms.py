@@ -11,10 +11,6 @@ import numpy as np
 from enchilada.domains import DOMAINS, WDMGrid
 
 
-def _divisions(grid: WDMGrid) -> tuple[int, int]:
-    return grid.num_frequency_divisions, grid.num_time_divisions
-
-
 def _wdm_transform(
     stacked: np.ndarray,
     source_domain: str,
@@ -27,25 +23,14 @@ def _wdm_transform(
 ) -> np.ndarray:
     """domania.transform on the channel stack. Tests patch this to prove the
     grid checks run before any WDM transform."""
-    # domania refuses a grid on a side that is not WDM, so pass one only there.
-    source_wdm = (
-        _divisions(source_wdm_grid)
-        if source_domain == "wdm" and source_wdm_grid is not None
-        else None
-    )
-    target_wdm = (
-        _divisions(target_wdm_grid)
-        if target_domain == "wdm" and target_wdm_grid is not None
-        else None
-    )
     return domania.transform(
         stacked,
         source_domain,
         target_domain,
         N=num_time_samples,
         dt=sample_interval_s,
-        source_wdm=source_wdm,
-        target_wdm=target_wdm,
+        source_wdm=None if source_wdm_grid is None else source_wdm_grid.array_shape,
+        target_wdm=None if target_wdm_grid is None else target_wdm_grid.array_shape,
     )
 
 
@@ -61,6 +46,7 @@ def transform_channels(
 ) -> dict[str, np.ndarray]:
     """Transform validated channel grids, returning independently owned arrays.
 
+    A WDM grid is given for a WDM side and only there, as domania requires.
     Time <-> frequency uses NumPy only. Any conversion with a WDM side calls
     domania through `_wdm_transform` after the grid checks; the coefficients
     come back in domania's folded layout, so every WDM cell carries data.

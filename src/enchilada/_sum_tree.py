@@ -8,6 +8,7 @@ trees private: `SignalSum` adds templates and `NoiseSum` adds covariances.
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from operator import add
 
 import numpy as np
 
@@ -17,11 +18,9 @@ Signal = dict[str, np.ndarray] | None
 Noise = AnyCovariance | None
 
 
-def _combine_signals(left: Signal, right: Signal) -> Signal:
-    if left is None:
-        return right
-    if right is None:
-        return left
+def _combine_signals(
+    left: dict[str, np.ndarray], right: dict[str, np.ndarray]
+) -> dict[str, np.ndarray]:
     # Do not round a subtree of float32 signals before it meets a float64
     # observation or another wider signal elsewhere in the tree.
     with np.errstate(over="ignore", invalid="ignore"):
@@ -35,17 +34,9 @@ def _combine_signals(left: Signal, right: Signal) -> Signal:
         }
 
 
-def _combine_covariances(left: Noise, right: Noise) -> Noise:
-    if left is None:
-        return right
-    if right is None:
-        return left
-    return left + right
-
-
 @dataclass(frozen=True, eq=False)
 class _Node[T]:
-    total: T
+    total: T | None
     left: "_Node[T] | None"
     right: "_Node[T] | None"
 
@@ -54,23 +45,29 @@ class _Node[T]:
 class _SumTree[T]:
     """A persistent aggregate indexed by nonnegative block registration positions.
 
-    `combine(left, right)` adds two partial sums and `empty` is the sum of
-    nothing. Both trees use None for an absent leaf and let `combine` skip it.
+    `combine(left, right)` adds two partial sums. None, an absent leaf or the
+    sum of nothing, is skipped rather than combined.
     """
 
     combine: Callable[[T, T], T]
-    empty: T
     _root: _Node[T] | None = None
     _capacity: int = 1
 
-    def _total(self, node: _Node[T] | None) -> T:
-        return self.empty if node is None else node.total
+    def _add(self, left: T | None, right: T | None) -> T | None:
+        if left is None:
+            return right
+        if right is None:
+            return left
+        return self.combine(left, right)
+
+    def _total(self, node: _Node[T] | None) -> T | None:
+        return None if node is None else node.total
 
     @property
-    def total(self) -> T:
+    def total(self) -> T | None:
         return self._total(self._root)
 
-    def with_leaf(self, index: int, leaf: T) -> "_SumTree[T]":
+    def with_leaf(self, index: int, leaf: T | None) -> "_SumTree[T]":
         root, capacity = self._root, self._capacity
         while index >= capacity:
             root = _Node(self._total(root), root, None)
@@ -80,7 +77,7 @@ class _SumTree[T]:
         )
 
     def _replace(
-        self, node: _Node[T] | None, index: int, capacity: int, leaf: T
+        self, node: _Node[T] | None, index: int, capacity: int, leaf: T | None
     ) -> _Node[T]:
         if capacity == 1:
             return _Node(leaf, None, None)
@@ -91,22 +88,22 @@ class _SumTree[T]:
             left = self._replace(left, index, midpoint, leaf)
         else:
             right = self._replace(right, index - midpoint, midpoint, leaf)
-        return _Node(self.combine(self._total(left), self._total(right)), left, right)
+        return _Node(self._add(self._total(left), self._total(right)), left, right)
 
-    def excluding(self, index: int) -> T:
+    def excluding(self, index: int) -> T | None:
         if index >= self._capacity:
             return self.total  # that slot was never filled
         return self._excluding(self._root, index, self._capacity)
 
-    def _excluding(self, node: _Node[T] | None, index: int, capacity: int) -> T:
+    def _excluding(self, node: _Node[T] | None, index: int, capacity: int) -> T | None:
         if node is None or capacity == 1:
-            return self.empty
+            return None
         midpoint = capacity // 2
         if index < midpoint:
-            return self.combine(
+            return self._add(
                 self._excluding(node.left, index, midpoint), self._total(node.right)
             )
-        return self.combine(
+        return self._add(
             self._total(node.left),
             self._excluding(node.right, index - midpoint, midpoint),
         )
@@ -116,8 +113,8 @@ class _SumTree[T]:
 class SignalSum:
     """A private aggregate of block templates by registration position."""
 
-    _tree: _SumTree[Signal] = field(
-        default_factory=lambda: _SumTree(_combine_signals, None)
+    _tree: _SumTree[dict[str, np.ndarray]] = field(
+        default_factory=lambda: _SumTree(_combine_signals)
     )
 
     @property
@@ -141,9 +138,7 @@ class NoiseSum:
     can.
     """
 
-    _tree: _SumTree[Noise] = field(
-        default_factory=lambda: _SumTree(_combine_covariances, None)
-    )
+    _tree: _SumTree[AnyCovariance] = field(default_factory=lambda: _SumTree(add))
 
     @property
     def total(self) -> Noise:

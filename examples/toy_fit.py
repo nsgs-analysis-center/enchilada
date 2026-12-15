@@ -91,13 +91,8 @@ class SineBlock:
             raise ValueError(
                 "SineBlock requires time-domain white noise on the data grid"
             ) from exc
-        channels = conditional_residual.channel_names
-        if any(
-            np.any(covariance.pair(first, second))
-            for first in channels
-            for second in channels
-            if first != second
-        ):
+        names = conditional_residual.channel_names
+        if np.any([covariance.pair(a, b) for a in names for b in names if a != b]):
             raise ValueError("SineBlock requires uncorrelated channels")
         basis = self._basis(conditional_residual)
         # One independent noise variance per time sample and channel.

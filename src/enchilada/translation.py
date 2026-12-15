@@ -38,36 +38,14 @@ def _target_grid(
 
 
 @overload
-def transform(
-    value: L1Data,
+def transform[V: (L1Data, BlockState, Covariance)](
+    value: V,
     target_domain: str,
     *,
     num_frequency_divisions: int | None = None,
     num_time_divisions: int | None = None,
     reference_data: L1Data | None = None,
-) -> L1Data: ...
-
-
-@overload
-def transform(
-    value: BlockState,
-    target_domain: str,
-    *,
-    num_frequency_divisions: int | None = None,
-    num_time_divisions: int | None = None,
-    reference_data: L1Data | None = None,
-) -> BlockState: ...
-
-
-@overload
-def transform(
-    value: Covariance,
-    target_domain: str,
-    *,
-    num_frequency_divisions: int | None = None,
-    num_time_divisions: int | None = None,
-    reference_data: L1Data | None = None,
-) -> Covariance: ...
+) -> V: ...
 
 
 @overload

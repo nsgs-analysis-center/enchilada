@@ -179,20 +179,14 @@ def translate_blocks(blocks: np.ndarray, source: Grid, target: Grid) -> np.ndarr
         )
     n = source.num_time_samples
     dt = 1.0 / source.sample_rate_hz
-    pair_shape = blocks.shape[:2]
     if source.data_domain == "time":
         variance = blocks.real
         if target.data_domain == "frequency":
             level = n * dt**2 * variance.mean(axis=-1)
-            shape = pair_shape + (n // 2 + 1,)
-            return np.broadcast_to(level[..., None], shape).copy()
+            return np.repeat(level[..., None], n // 2 + 1, axis=-1)
         layout = _layout_of(target)
         column_model = 2.0 * dt * layout.columns_from_samples(variance)
-        shape = pair_shape + (
-            layout.num_frequency_divisions + 1,
-            layout.num_time_divisions,
-        )
-        return layout.folded(np.broadcast_to(column_model[..., None, :], shape)) / 2.0
+        return column_model[..., layout.column] / 2.0  # flat across bands
     if source.data_domain == "frequency":
         eta = np.ones(n // 2 + 1)  # the last bin is Nyquist only for even N
         eta[0] = 0.5
@@ -201,14 +195,10 @@ def translate_blocks(blocks: np.ndarray, source: Grid, target: Grid) -> np.ndarr
         model = 2.0 * blocks.real / (n * dt)
         if target.data_domain == "time":
             level = (model * eta).sum(axis=-1) / eta.sum() / (2.0 * dt)
-            return np.broadcast_to(level[..., None], pair_shape + (n,)).copy()
+            return np.repeat(level[..., None], n, axis=-1)
         layout = _layout_of(target)
         band_model = layout.bands_from_bins(model)
-        shape = pair_shape + (
-            layout.num_frequency_divisions + 1,
-            layout.num_time_divisions,
-        )
-        return layout.folded(np.broadcast_to(band_model[..., :, None], shape)) / 2.0
+        return band_model[..., layout.band] / 2.0  # flat across columns
     layout = _layout_of(source)
     model = 2.0 * layout.padded(blocks.real)
     if target.data_domain == "frequency":

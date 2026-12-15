@@ -6,8 +6,6 @@ Nyquist frequency and stopband edge at the new Nyquist, applied zero-phase by
 polyphase filtering. The policy is fixed rather than exposed as parameters so
 every campaign decimates the same way; a different policy is a different
 function.
-
-SciPy is a core dependency, so ``decimate`` needs no extra.
 """
 
 from __future__ import annotations

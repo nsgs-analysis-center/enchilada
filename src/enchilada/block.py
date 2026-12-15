@@ -128,51 +128,37 @@ class Block(Protocol):
         ...
 
 
-def _check_role(
-    state: BlockState,
-    role: Role,
-    *,
-    label: str,
-    name: str,
-    how: str = "declares",
-    note: str = "",
-) -> None:
+def _check_role(state: BlockState, role: Role, *, label: str, name: str) -> None:
     """Refuse a state that carries a field its block's role forbids or lacks."""
     if role == "signal":
         if state.covariance is not None:
             raise ValueError(
-                f"{label} returned a covariance but {name!r} {how} role 'signal'{note}"
+                f"{label} returned a covariance but {name!r} declares role 'signal'"
             )
     elif state.template is not None:
         raise ValueError(
-            f"{label} returned a template but {name!r} {how} role 'noise'{note}"
+            f"{label} returned a template but {name!r} declares role 'noise'"
         )
     elif state.covariance is None:
         raise ValueError(
-            f"{label} must return a covariance because {name!r} {how} role "
-            f"'noise'{note}"
+            f"{label} must return a covariance because {name!r} declares role 'noise'"
         )
 
 
 def _check_covariance(
-    covariance: AnyCovariance,
-    channel_names: Sequence[str],
-    grid: Grid,
-    *,
-    label: str,
-    note: str = "",
+    covariance: AnyCovariance, channel_names: Sequence[str], grid: Grid, *, label: str
 ) -> None:
     """Refuse a covariance on other channels or another grid than its block's."""
     if covariance.channel_names != tuple(channel_names):
         raise ValueError(
             f"{label} covariance channel_names {covariance.channel_names} do not "
-            f"match the data's {tuple(channel_names)}{note}"
+            f"match the data's {tuple(channel_names)}"
         )
     if covariance.grid != grid:
         raise ValueError(
             f"{label} covariance is on grid {covariance.grid} but the block is "
             f"registered on grid {grid}; publish the covariance on the grid of "
-            f"the data the block received{note}"
+            "the data the block received"
         )
 
 
