@@ -174,3 +174,43 @@ def _check_covariance(
             f"registered on grid {grid}; publish the covariance on the grid of "
             f"the data the block received{note}"
         )
+
+
+class Injection:
+    """`block` held at chosen `parameters`, to inject a known signal.
+
+    ``wheel.add(Injection(block, parameters))`` registers `block`'s name and
+    role with ``block.state_from_parameters(parameters, ...)`` on the block's
+    grid; `sample` keeps that state, so the values never move.
+    """
+
+    def __init__(self, block: Block, parameters: dict[str, Any]) -> None:
+        self.block, self.parameters = block, parameters
+        self.name, self.role = block.name, block.role
+
+    def initial_sample(
+        self,
+        conditional_residual: L1Data,
+        covariance: AnyCovariance | None,
+        *,
+        rng: np.random.Generator,
+    ) -> BlockState:
+        """The block's state at the chosen parameters, on the residual's grid."""
+        return self.block.state_from_parameters(self.parameters, conditional_residual)
+
+    def sample(
+        self,
+        conditional_residual: L1Data,
+        covariance: AnyCovariance | None,
+        current_block_state: BlockState,
+        *,
+        rng: np.random.Generator,
+    ) -> BlockState:
+        """The current state, unchanged."""
+        return current_block_state
+
+    def state_from_parameters(
+        self, parameters: dict[str, Any], reference_data: L1Data
+    ) -> BlockState:
+        """The wrapped block's state at `parameters`."""
+        return self.block.state_from_parameters(parameters, reference_data)

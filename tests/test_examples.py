@@ -457,6 +457,23 @@ def test_mojito_wdm_wheel_example_builds_a_wdm_wheel(tmp_path, capsys):
     assert "usage" in (proc.stderr + proc.stdout).lower()
 
 
+def test_simulate_mojito_example_adds_the_sine(tmp_path, monkeypatch):
+    from conftest import write_mojito_file
+    from enchilada import L2Data, load_mojito_l1
+
+    monkeypatch.syspath_prepend(str(EXAMPLES))  # the example imports toy_fit
+    source, output = tmp_path / "mojito.h5", tmp_path / "simulated.h5"
+    write_mojito_file(source, n=4096)  # 1024 s at 4 Hz
+    example = load_example("simulate_mojito")
+    example.main(source, output, duration_s=1024.0, num_frequency_divisions=8)
+    substrate, simulated = load_mojito_l1(source), load_mojito_l1(output)
+    sine = 1e-20 * np.sin(2 * np.pi * 5e-3 * (substrate.t0 + np.arange(4096) * 0.25))
+    for name in substrate.channel_names:
+        injected = simulated.channel_data[name] - substrate.channel_data[name]
+        np.testing.assert_allclose(injected, sine, rtol=0, atol=1e-30)
+    assert L2Data.open(f"{output}.truth").parameters("sine", 0) == {"amplitude": 1e-20}
+
+
 @pytest.mark.parametrize(
     ("duration_s", "expected"),
     [

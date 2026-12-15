@@ -1,7 +1,7 @@
 from dataclasses import replace  # convenience for frozen data/state snapshots
 from importlib.metadata import PackageNotFoundError, version
 
-from enchilada.block import Block
+from enchilada.block import Block, Injection
 from enchilada.block_state import BlockState
 from enchilada.block_tridiagonal import AnyCovariance, BlockTridiagonalCovariance
 from enchilada.covariance import Covariance
@@ -9,7 +9,7 @@ from enchilada.data import L1Data, L2Data
 from enchilada.domains import Grid, WDMGrid
 from enchilada.fixed_noise import FixedNoiseBlock
 from enchilada.ledger import Ledger
-from enchilada.mojito import load_mojito_l1
+from enchilada.mojito import load_mojito_l1, write_mojito_l1
 from enchilada.orbits import NumericOrbit, Orbit
 from enchilada.resample import decimate
 from enchilada.translation import transform
@@ -27,6 +27,7 @@ __all__ = [
     "Covariance",
     "FixedNoiseBlock",
     "Grid",
+    "Injection",
     "Ledger",
     "NumericOrbit",
     "Orbit",
@@ -40,4 +41,5 @@ __all__ = [
     "load_mojito_l1",
     "replace",
     "transform",
+    "write_mojito_l1",
 ]

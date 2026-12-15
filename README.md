@@ -1018,6 +1018,18 @@ leaks several columns inward at both ends; trim or down-weight those columns, or
 treat the edges in the time domain before `transform`, if a campaign is
 sensitive to them.
 
+### Simulating Mojito data
+
+A loaded window is the substrate for a simulation. Register each signal at
+chosen values as `Injection(block, parameters)`, on any grid the block asks
+for, add every `wheel.contribution(name)` (each template back on the time grid)
+to the window, and write the result with `write_mojito_l1(path, data,
+source=...)`. The new file holds those channels in Hz and the source file's
+root attributes and orbits, so `load_mojito_l1` reads them like the source. The
+chosen values are recorded at step 0 of the Wheel's campaign folder.
+[`examples/simulate_mojito.py`](examples/simulate_mojito.py) injects a
+sinusoid into a day of Mojito data.
+
 ## Development
 
 Use this README and the [block authoring tutorial](examples/create_block.ipynb)

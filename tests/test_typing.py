@@ -382,6 +382,7 @@ def test_public_surface_is_pinned():
         "Covariance",
         "FixedNoiseBlock",
         "Grid",
+        "Injection",
         "Ledger",
         "NumericOrbit",
         "Orbit",
@@ -395,6 +396,7 @@ def test_public_surface_is_pinned():
         "load_mojito_l1",
         "replace",
         "transform",
+        "write_mojito_l1",
     ]
     for name in enchilada.__all__:
         assert hasattr(enchilada, name), name

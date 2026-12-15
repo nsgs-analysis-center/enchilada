@@ -8,6 +8,11 @@ All notable changes to enchilada are documented here. The format follows
 
 ### Added
 
+- `write_mojito_l1(path, data, *, source)` writes a time series to a new
+  Mojito L1 file that `load_mojito_l1` reads back, copying the root attributes
+  and orbits from `source`; `Injection(block, parameters)` registers any block
+  at chosen parameters through its `state_from_parameters`, and keeps them.
+  `examples/simulate_mojito.py` adds a sinusoid to Mojito data with both.
 - `Wheel.add(..., fixed=True)`: any block keeps the state its
   `initial_sample` returned; `run` never samples it and records it unchanged
   at every step.

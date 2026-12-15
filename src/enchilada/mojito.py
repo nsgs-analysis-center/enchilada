@@ -1,4 +1,4 @@
-"""Read DDPC Mojito L1 HDF5 files into `L1Data`.
+"""Read DDPC Mojito L1 HDF5 files into `L1Data`, and write them back.
 
 Mojito is the LISA DDPC Common Dataset 1 (LISA-DDPC-SEG-TN-008). An L1 file
 stores second-generation TDI time series under ``tdis/`` as ``X2``, ``Y2``,
@@ -15,7 +15,8 @@ stored ``A2``/``E2``/``T2`` equal the orthonormal combination of
 ``X2``/``Y2``/``Z2`` that :meth:`enchilada.Covariance.in_basis` uses, so a
 campaign may load either triple.
 
-Reads with h5py, a core dependency.
+`write_mojito_l1` writes the channels of a time series in the same layout.
+Reads and writes with h5py, a core dependency.
 """
 
 from __future__ import annotations
@@ -196,3 +197,44 @@ def load_mojito_l1(
         start_time_gps=t0 + first * dt,
         orbit_ephemeris=ephemeris,
     )
+
+
+def write_mojito_l1(
+    path: str | os.PathLike[str], data: L1Data, *, source: str | os.PathLike[str]
+) -> None:
+    """Write `data` as a time series to a new Mojito L1 file.
+
+    `load_mojito_l1` reads it back. The root attributes (``laser_frequency``
+    among them) and ``orbits`` are copied from `source`, the Mojito L1 file the
+    data was loaded from; ``tdis`` holds `data`'s time grid, each channel in Hz
+    and all-zero ``tdi_flags``.
+
+    Raises:
+        ValueError: `data` is not fractional-frequency TDI 2.0 on channels from
+            ``A E T X Y Z``.
+        OSError: `path` exists (h5py refuses to overwrite it).
+    """
+    data = data.to_time()
+    if (
+        data.physical_observable != "fractional_frequency"
+        or data.tdi_generation != TDI_GENERATION
+        or not set(data.channel_names) <= set(TDI_CHANNELS)
+    ):
+        raise ValueError(
+            f"a Mojito L1 file holds fractional-frequency TDI {TDI_GENERATION} "
+            f"channels from {', '.join(TDI_CHANNELS)}; got "
+            f"{data.physical_observable}, TDI {data.tdi_generation}, channels "
+            f"{data.channel_names}"
+        )
+    with h5py.File(source, "r") as mojito:
+        # Read before `path` exists, so a source without them leaves no file.
+        laser_frequency_hz, orbits = mojito.attrs["laser_frequency"], mojito["orbits"]
+        with h5py.File(path, "x") as file:
+            file.attrs.update(mojito.attrs)
+            mojito.copy(orbits, file)
+            file.create_group("tdis/sampling").attrs.update(
+                t0=data.t0, dt=data.dt, fs=data.fs, size=data.N, duration=data.Tobs
+            )
+            file["tdis/tdi_flags"] = np.zeros(data.N, np.int8)
+            for name in data.channel_names:
+                file[f"tdis/{name}2"] = data.channel_data[name] * laser_frequency_hz

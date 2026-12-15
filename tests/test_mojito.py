@@ -1,7 +1,9 @@
-"""load_mojito_l1: a Mojito L1 HDF5 window as fractional-frequency L1Data."""
+"""load_mojito_l1 reads a Mojito L1 HDF5 window as fractional-frequency L1Data;
+write_mojito_l1 writes one back."""
 
 import os
 
+import h5py
 import numpy as np
 import pytest
 
@@ -13,9 +15,20 @@ from conftest import (
     MOJITO_ORBIT_SIZE,
     MOJITO_ORBIT_T0,
     MOJITO_T0,
+    const_block_state,
     write_mojito_file,
 )
-from enchilada import NumericOrbit, decimate, load_mojito_l1
+from enchilada import (
+    Injection,
+    L2Data,
+    NumericOrbit,
+    Wheel,
+    decimate,
+    load_mojito_l1,
+    replace,
+    transform,
+    write_mojito_l1,
+)
 
 N = 4096
 
@@ -211,6 +224,88 @@ def test_orbit_is_attached_in_the_ecliptic_frame(mojito_file):
     assert load_mojito_l1(path, orbit=False).orbit_ephemeris is None
 
 
+def assert_copied_from(path, source):
+    """`path` has `source`'s root attributes and orbits."""
+    with h5py.File(path, "r") as written, h5py.File(source, "r") as mojito:
+        for key in ("/", "orbits/sampling"):
+            np.testing.assert_equal(dict(written[key].attrs), dict(mojito[key].attrs))
+        for name, member in mojito["orbits"].items():
+            if isinstance(member, h5py.Dataset):
+                np.testing.assert_array_equal(written["orbits"][name], member)
+
+
+@pytest.mark.parametrize(
+    "prepare",
+    [lambda d: d, lambda d: transform(d, "frequency"), lambda d: decimate(d, 3)],
+    ids=["time", "frequency", "decimated"],
+)
+def test_written_file_loads_back(mojito_file, tmp_path, prepare):
+    path = mojito_file[0]
+    data = prepare(load_mojito_l1(path, channels=("X", "Y"), start_offset_s=10.3))
+    write_mojito_l1(tmp_path / "out.h5", data, source=path)
+    back = load_mojito_l1(tmp_path / "out.h5", channels=("X", "Y"))
+    expected = data.to_time()
+    assert (back.t0, back.fs, back.N) == (expected.t0, expected.fs, expected.N)
+    for name in expected.channel_names:
+        np.testing.assert_allclose(
+            back.channel_data[name], expected.channel_data[name], rtol=1e-15
+        )
+    assert_copied_from(tmp_path / "out.h5", path)
+
+
+def test_writer_refuses_data_a_mojito_file_cannot_hold(mojito_file, tmp_path):
+    path = mojito_file[0]
+    strain = replace(load_mojito_l1(path), physical_observable="strain")
+    with pytest.raises(ValueError, match="fractional-frequency TDI 2.0"):
+        write_mojito_l1(tmp_path / "out.h5", strain, source=path)
+    assert not (tmp_path / "out.h5").exists()
+    with pytest.raises(OSError, match="exists"):
+        write_mojito_l1(path, load_mojito_l1(path), source=path)
+
+
+class Level:
+    """A constant template on whatever grid the block is given."""
+
+    role = "signal"
+
+    def __init__(self, name):
+        self.name = name
+
+    def state_from_parameters(self, parameters, reference_data):
+        state = const_block_state(reference_data, parameters["level"])
+        return replace(state, parameters=parameters)
+
+
+GRIDS = {"time": {}, "frequency": {}, "wdm": {"num_frequency_divisions": 16}}
+
+
+def test_simulated_file_is_the_substrate_plus_each_injection(mojito_file, tmp_path):
+    """Injections on three grids, summed in time, written and read back."""
+    path, out = mojito_file[0], tmp_path / "simulated.h5"
+    substrate, data = load_mojito_l1(path), load_mojito_l1(path)
+    levels = (1e-20, 2e-20, 3e-20)
+    injections = [
+        Injection(Level(domain), {"level": level})
+        for domain, level in zip(GRIDS, levels, strict=True)
+    ]
+    with Wheel(data, num_frequency_divisions=32, output_path=tmp_path / "t") as wheel:
+        for injection, (domain, counts) in zip(injections, GRIDS.items(), strict=True):
+            wheel.add(injection, data_domain=domain, **counts)
+        wheel.run(1)  # an injection keeps its values
+        for injection in injections:
+            assert wheel.ledger[injection.name].parameters == injection.parameters
+        for name in wheel.ledger:
+            for ch, values in wheel.contribution(name).items():
+                data.channel_data[ch] += values
+    write_mojito_l1(out, data, source=path)
+    # The file minus the recorded injections, rebuilt from the truth, is the substrate.
+    truth = L2Data.open(tmp_path / "t", observed_data=load_mojito_l1(out))
+    residual = truth.residual(0, injections)
+    for ch, values in substrate.channel_data.items():
+        atol = 1e-15 * np.max(np.abs(values))
+        np.testing.assert_allclose(residual.channel_data[ch], values, rtol=0, atol=atol)
+
+
 REAL_FILE = os.environ.get("ENCHILADA_MOJITO_L1")
 
 
@@ -244,3 +339,14 @@ def test_real_file_one_hour_window():
     assert coarse.num_time_samples == 1440
     assert coarse.sample_rate_hz == 0.4
     assert coarse.start_time_gps == t0
+
+
+@pytest.mark.skipif(not REAL_FILE, reason="set ENCHILADA_MOJITO_L1 to a Mojito L1 file")
+def test_real_file_window_is_written_back_exactly(tmp_path):
+    data = load_mojito_l1(REAL_FILE, start_offset_s=86400.3, duration_s=3600.0)
+    write_mojito_l1(tmp_path / "out.h5", data, source=REAL_FILE)
+    back = load_mojito_l1(tmp_path / "out.h5")
+    assert (back.t0, back.fs, back.N) == (data.t0, data.fs, data.N)
+    for name in data.channel_names:
+        np.testing.assert_array_equal(back.channel_data[name], data.channel_data[name])
+    assert_copied_from(tmp_path / "out.h5", REAL_FILE)
