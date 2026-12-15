@@ -251,6 +251,9 @@ All notable changes to enchilada are documented here. The format follows
   `TypeError` for the dtype.
 - `check_block` checks a rebuilt state with the Wheel's own check on a
   returned state, so its refusals name the broken rule (role, channels, grid).
+- Python 3.15 is supported. CI and the release gate run the full suite on
+  Python 3.12 through 3.15 (3.14 and 3.15 added), and the core-only job
+  covers 3.15.
 
 ### Fixed
 

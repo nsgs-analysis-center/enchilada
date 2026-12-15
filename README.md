@@ -1047,8 +1047,8 @@ uv run --no-sync ruff format --check src tests examples benchmarks   # CI gates 
 ```
 
 CI runs lint, formatting, mypy, the suite behind a 95% coverage gate, artifact
-builds, and an installed-wheel smoke test across Python 3.12/3.13 on Linux and
-macOS, with core-only checks through Python 3.14. A separate Python 3.12 job tests
+builds, and an installed-wheel smoke test across Python 3.12–3.15 on Linux and
+macOS, with core-only checks on each. A separate Python 3.12 job tests
 the core at its dependency floors (NumPy 2.1.0, SciPy 1.14.1, domania 3.0.0,
 h5py 3.12.1, pyarrow 18.0.0, pandas 2.2.3) without lisaorbits; another job
 resolves the numeric-orbit dependency floors (the `mojito` extra is kept only
