@@ -1005,33 +1005,43 @@ class Writer(Amplitude):
         (
             SignalWithCovariance("a", 1),
             ValueError,
-            "a.state_from_parameters returned a covariance but 'a' declares role "
-            "'signal'",
+            (
+                "a.state_from_parameters returned a covariance but 'a' declares "
+                "role 'signal'"
+            ),
         ),
         (
             NoiseWithTemplate("late", 1),
             ValueError,
-            "late.state_from_parameters returned a template but 'late' declares "
-            "role 'noise'",
+            (
+                "late.state_from_parameters returned a template but 'late' "
+                "declares role 'noise'"
+            ),
         ),
         (
             NoiseBare("late", 1),
             ValueError,
-            "late.state_from_parameters must return a covariance because 'late' "
-            "declares role 'noise'",
+            (
+                "late.state_from_parameters must return a covariance because "
+                "'late' declares role 'noise'"
+            ),
         ),
         (
             TwoChannels("late", 1),
             ValueError,
-            "late.state_from_parameters covariance channel_names ('A', 'E') do not "
-            "match the data's ('A', 'E', 'T')",
+            (
+                "late.state_from_parameters covariance channel_names ('A', 'E') "
+                "do not match the data's ('A', 'E', 'T')"
+            ),
         ),
         (OtherGrid("late", 1), ValueError, "covariance is on grid"),
         (
             Huge("late", 1),
             ValueError,
-            "late.state_from_parameters covariance does not translate onto the "
-            "home grid",
+            (
+                "late.state_from_parameters covariance does not translate onto "
+                "the home grid"
+            ),
         ),
         (Writer("a", 1), ValueError, "read-only"),
     ],

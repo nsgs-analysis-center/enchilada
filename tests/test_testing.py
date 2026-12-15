@@ -84,7 +84,7 @@ class TestCheckBlock:
                 num_frequency_divisions=8,
             )
         with pytest.raises(TypeError, match="role"):
-            check_block(EchoBlock(name="echo"), observed, **{"role": "signal"})
+            check_block(EchoBlock(name="echo"), observed, role="signal")
 
     def test_conforming_in_frequency_domain(self, rng):
         n = 64

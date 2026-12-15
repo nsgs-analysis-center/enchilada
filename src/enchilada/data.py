@@ -669,7 +669,7 @@ class L2Data:
         key = (stat.st_mtime_ns, stat.st_size)
         if relative not in self._cache or self._cache[relative][0] != key:
             self._cache[relative] = (key, read(path))
-        return cast(T, self._cache[relative][1])
+        return cast("T", self._cache[relative][1])
 
     def _metadata(self) -> dict[str, Any]:
         return self._cached("campaign.json", _read_json)
@@ -852,7 +852,7 @@ class L2Data:
             entry = recorded[name].entry
             grid = self._grid(entry["grid"])
             observed = home if grid == home.grid else self._observed
-            reference = _read_only(_data_on_grid(cast(L1Data, observed), grid))
+            reference = _read_only(_data_on_grid(cast("L1Data", observed), grid))
             try:
                 returned = block.state_from_parameters(
                     recorded[name].at(rows[name]), reference

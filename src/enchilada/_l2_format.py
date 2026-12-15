@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -22,6 +21,8 @@ import pyarrow.ipc as ipc
 from enchilada.domains import Grid, WDMGrid
 
 if TYPE_CHECKING:  # both import this module
+    import os
+
     from enchilada.block import Role
     from enchilada.data import L1Data
 
@@ -78,12 +79,12 @@ def _batch(rows: _Rows) -> pa.RecordBatch:
 def _write_json(folder: Path, metadata: dict[str, Any]) -> None:
     """Replace campaign.json in one step, so a reader never sees half of it."""
     partial = folder / "campaign.json.partial"
-    partial.write_text(json.dumps(metadata, indent=1))
-    os.replace(partial, folder / "campaign.json")
+    partial.write_text(json.dumps(metadata, indent=1), encoding="utf-8")
+    Path(partial).replace(folder / "campaign.json")
 
 
 def _read_json(path: Path) -> dict[str, Any]:
-    metadata: dict[str, Any] = json.loads(path.read_text())
+    metadata: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     if metadata.get("format") != FORMAT:
         raise ValueError(f"{path.parent} is not an enchilada campaign folder")
     if metadata.get("format_version") != FORMAT_VERSION:

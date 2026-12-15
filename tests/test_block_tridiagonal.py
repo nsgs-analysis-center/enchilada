@@ -247,7 +247,7 @@ def test_band_index_agrees_with_domania():
     [
         lambda m: m.toarray(),
         lambda m: m.astype(np.float32),
-        lambda m: m[:-1],
+        lambda m: m[:-1],  # noqa: FURB118 - clearer than itemgetter
         lambda m: np.nan * m,
     ],
 )

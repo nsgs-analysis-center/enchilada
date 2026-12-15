@@ -579,7 +579,7 @@ class TestRemovedApi:
             observed, num_frequency_divisions=8, output_path=fresh_output_path()
         )
         with pytest.raises(TypeError, match="role"):
-            wheel.add(EchoBlock("e"), **{"role": "signal"})  # the keyword is gone
+            wheel.add(EchoBlock("e"), role="signal")  # the keyword is gone
         assert not hasattr(wheel, "_covariance_grid")
         assert not hasattr(wheel, "_canonical_state")
         assert not hasattr(wheel, "_observed_data")

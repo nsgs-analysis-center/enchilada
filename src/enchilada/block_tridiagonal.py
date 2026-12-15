@@ -100,8 +100,8 @@ class BlockTridiagonalCovariance:
             sd = np.sqrt(np.diag(same))
             if np.any(np.abs(same - same.T) > 1e-10 * np.outer(sd, sd)):
                 raise ValueError(f"band {band}'s same-band matrix must be symmetric")
-            same = 0.5 * (same + same.T)
-            same_band.append(_sparse(same, cutoff * np.outer(sd, sd)))
+            symmetric = 0.5 * (same + same.T)
+            same_band.append(_sparse(symmetric, cutoff * np.outer(sd, sd)))
             if waiting is not None:
                 next_band.append(_sparse(waiting, cutoff * np.outer(previous_sd, sd)))
             waiting, previous_sd = following, sd
