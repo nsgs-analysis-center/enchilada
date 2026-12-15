@@ -10,8 +10,8 @@ so the sines receive its covariance, translated onto their time grid (exact for
 white noise), and the noise block itself receives None because it is alone.
 Each block also implements state_from_parameters, which rebuilds its state from
 a parameter set. run_toy_fit keeps its campaign on a 64 x 64 WDM home grid for
-the 4096 samples. On Fourier observations pass a division count to Wheel; WDM
-observations bring their own grid. Either way the blocks keep
+the 4096 samples; Fourier observations need a division count too (the Wheel
+refuses WDM observations). Either way the blocks keep
 data_domain="time" throughout: their likelihood requires time-domain noise with
 independent channels. Run with:
 

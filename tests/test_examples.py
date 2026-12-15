@@ -493,11 +493,10 @@ def test_mojito_wdm_wheel_example_on_the_real_file(capsys):
         t0 = float(f["tdis/sampling"].attrs["t0"])
     example = load_example("mojito_wdm_wheel")
     wheel = example.main(REAL_MOJITO_FILE)
-    residual = wheel.residual()
-    assert residual.wdm_grid == WDMGrid(
+    assert wheel.home_grid.wdm_grid == WDMGrid(
         num_frequency_divisions=512, num_time_divisions=472
     )
-    assert residual.start_time_gps == t0
+    assert wheel.residual().start_time_gps == t0  # on the observation's time grid
     out = capsys.readouterr().out
     assert "WDM grid: Nf = 512, Nt = 472" in out, out
     assert "dF = 3.906e-04 Hz, dT = 1280.0 s" in out, out

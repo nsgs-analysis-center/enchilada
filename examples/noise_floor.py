@@ -11,7 +11,7 @@ own.
 
 The likelihood is a Gaussian likelihood of time-domain data with independent
 channels: each time sample is an independent real Gaussian whose variance is in
-per-sample units, and cross-channel terms are not modelled. On Fourier or WDM
+per-sample units, and cross-channel terms are not modelled. On Fourier
 observations the excess block must therefore be registered with
 data_domain="time"; the floor may be published on any grid, since Wheel
 translates it onto the home grid and hands it to the excess block translated
@@ -47,7 +47,7 @@ class ExcessNoiseBlock:
     each time sample is an independent real Gaussian with its variance in
     per-sample units, and cross-channel terms are not modelled (a floor with
     cross-channel terms is refused). One excess variance is shared across all
-    channels. On Fourier or WDM observations register the block with
+    channels. On Fourier observations register the block with
     `data_domain="time"`; the floor may be published on any grid and reaches
     this block translated onto its time grid. The block refuses a `None`
     floor, so register it after another noise block.
