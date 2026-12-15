@@ -38,6 +38,17 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: ${{ matrix.python-version }}
+      - name: HDF5 for building h5py, which has no Python 3.15 wheels yet
+        if: matrix.python-version == '3.15'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -q && sudo apt-get install -y -q libhdf5-dev
+            echo "HDF5_INCLUDEDIR=/usr/include/hdf5/serial" >> "$GITHUB_ENV"
+            echo "HDF5_LIBDIR=/usr/lib/x86_64-linux-gnu/hdf5/serial" >> "$GITHUB_ENV"
+          else
+            brew install hdf5
+            echo "HDF5_DIR=$(brew --prefix hdf5)" >> "$GITHUB_ENV"
+          fi
       - run: uv sync --locked --extra numeric-orbits --extra mojito
       - run: uv run --no-sync ruff check src tests examples benchmarks
       - run: uv run --no-sync ruff format --check src tests examples benchmarks
@@ -59,6 +70,17 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: ${{ matrix.python-version }}
+      - name: HDF5 for building h5py, which has no Python 3.15 wheels yet
+        if: matrix.python-version == '3.15'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -q && sudo apt-get install -y -q libhdf5-dev
+            echo "HDF5_INCLUDEDIR=/usr/include/hdf5/serial" >> "$GITHUB_ENV"
+            echo "HDF5_LIBDIR=/usr/lib/x86_64-linux-gnu/hdf5/serial" >> "$GITHUB_ENV"
+          else
+            brew install hdf5
+            echo "HDF5_DIR=$(brew --prefix hdf5)" >> "$GITHUB_ENV"
+          fi
       - run: uv sync --no-extra numeric-orbits
       - run: uv run --no-sync pytest -q
 

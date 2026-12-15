@@ -30,7 +30,10 @@ spokes, and the translation ring; everything on the ring is model code.*
 
 ## Install
 
-Requires Python ≥ 3.12 (floor set by domania and lisaorbits).
+Requires Python ≥ 3.12 (floor set by domania and lisaorbits); tested on 3.12
+through 3.15. On Python 3.15, h5py publishes no wheels yet, so pip builds it
+and needs the HDF5 library first: `brew install hdf5` or
+`apt install libhdf5-dev`.
 
 ```sh
 pip install enchilada      # or: uv add enchilada
