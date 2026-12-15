@@ -51,6 +51,12 @@ All notable changes to enchilada are documented here. The format follows
 - `Covariance.__add__`: `noise_a + noise_b` adds two covariances on one grid
   with one channel order, validated like any construction; mismatches raise
   `ValueError`.
+- `Covariance.from_psd(data, psd)`: a diagonal covariance on `data`'s grid
+  from a one-sided PSD, channels independent; `psd` is a callable of
+  frequencies in Hz, a number for white noise, or a mapping from channel name
+  to either. A frequency bin gets `(Tobs / 2) S(f)` and a WDM cell `S / 2`
+  averaged across its band (`domania.wdm_covariance`); the time grid takes
+  only a white PSD. `S` is evaluated at `max(f, df)`.
 - `check_block(block_under_test, observed_data, num_cycles=2, *,
   noise_blocks=(), random_seed=0, num_frequency_divisions=None,
   num_time_divisions=None)`: `noise_blocks` are registered first (each must
@@ -80,14 +86,10 @@ All notable changes to enchilada are documented here. The format follows
   every block receives the sum translated onto its own grid.
 - `examples/noise_floor.py`: a known floor (`FixedNoiseBlock`) plus a sampled
   excess variance as two noise blocks, with `tests/test_noise_floor_example.py`.
-- `forge/`: a workbench for building blocks against simulated Mojito-layout
-  L1 data. `forge/data.py` loads a decimated window onto the time, frequency
-  or WDM grid (`load_window`) and builds a `Covariance` from an analytic PSD
-  (`white_psd`, `analytic_covariance`); `forge/block.py` is a skeleton
-  `ForgeBlock` (a frequency-grid sinusoid with a conjugate sampler) whose
-  `# EDIT` methods the author replaces; `block.ipynb` and `wheel.ipynb`
-  exercise it by hand, through `check_block` and in a short campaign;
-  `tests/test_forge.py` runs all of it on a synthetic Mojito-layout file.
+- `examples/frequency_block.py`: `FrequencySineBlock`, a sinusoid on the
+  frequency grid with the Whittle likelihood and an exact conjugate draw, run
+  beside a `FixedNoiseBlock` built with `Covariance.from_psd`; a template to
+  copy for a frequency-grid block.
 - `Block.state_from_parameters(parameters, reference_data)`: rebuilds a
   block's complete physical state on its grid from one parameter set and the
   block's configuration, so the campaign output can hold parameters alone.
@@ -133,8 +135,8 @@ All notable changes to enchilada are documented here. The format follows
 - Every example, notebook and the benchmark gives its Wheel an `output_path`
   (a fresh temporary folder unless the caller passes one, as
   `run_toy_fit(output_path=...)` and `mojito_wdm_wheel.main(...,
-  output_path=...)` allow); `toy_fit.py`, `noise_floor.py`, the Block
-  authoring tutorial and `forge/wheel.ipynb` read their chains back from it.
+  output_path=...)` allow); `toy_fit.py`, `noise_floor.py` and the Block
+  authoring tutorial read their chains back from it.
   `benchmarks/benchmark_wheel.py` times cycles with recording included, takes
   `--write-every` and reports `"write_every"`.
 

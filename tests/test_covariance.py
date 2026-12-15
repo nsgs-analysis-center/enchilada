@@ -7,7 +7,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from conftest import white_covariance
+from conftest import make_observed, white_covariance
 from enchilada import Covariance, Grid, L1Data, WDMGrid, transform
 from enchilada.covariance import AET_FROM_XYZ
 
@@ -599,3 +599,139 @@ class TestAdd:
         for total in (sub + plain, plain + sub):
             assert type(total) is Covariance
             np.testing.assert_array_equal(total.A, 2.0)
+
+
+class TestFromPSD:
+    """Covariance.from_psd: a one-sided PSD on each grid (fs 0.5 Hz, 256 samples)."""
+
+    ROWS = 8  # WDM 8 x 32
+
+    @staticmethod
+    def coloured(f):
+        return 1e-36 * (1.0 + (1e-3 / f) ** 2)
+
+    @staticmethod
+    def steep(f):
+        """A red PSD whose wall sits inside the WDM grid's first bands."""
+        return 1e-36 * (1.0 + (0.1 / f) ** 2)
+
+    def on(self, domain, channel_names=("A", "E")):
+        data = make_observed(
+            np.random.default_rng(0), num_time_samples=256, channel_names=channel_names
+        )
+        if domain == "time":
+            return data
+        rows = {"num_frequency_divisions": self.ROWS} if domain == "wdm" else {}
+        return transform(data, domain, **rows)
+
+    def test_frequency_bins_carry_half_tobs_times_the_psd(self):
+        spectrum = self.on("frequency")
+        covariance = Covariance.from_psd(spectrum, self.coloured)
+        bins = np.arange(spectrum.N // 2 + 1) * spectrum.df
+        expected = 0.5 * spectrum.Tobs * self.coloured(np.maximum(bins, spectrum.df))
+        for name in ("A", "E"):
+            np.testing.assert_allclose(
+                covariance.pair(name, name), expected, rtol=1e-12
+            )
+        assert covariance.A[0] == covariance.A[1]  # DC takes the first bin's value
+        np.testing.assert_array_equal(covariance.AE, 0.0)
+
+    def test_wdm_cells_average_the_psd_across_each_band(self):
+        cells_data = self.on("wdm")
+        cells = Covariance.from_psd(cells_data, self.steep).A
+        spacing = cells_data.fs / (2 * self.ROWS)
+        # Stationary noise: one value per band. Row 0 interleaves DC and Nyquist.
+        for band in range(1, self.ROWS):
+            assert np.ptp(cells[band]) == 0.0
+        assert np.ptp(cells[0, 0::2]) == 0.0 and np.ptp(cells[0, 1::2]) == 0.0
+        # Each band averages S / 2 over its support: strictly inside the PSD's
+        # extremes there, and falling with the band.
+        values = [cells[0, 0]] + [cells[b, 0] for b in range(1, self.ROWS)]
+        values.append(cells[0, 1])
+        for band, value in enumerate(values):
+            grid = np.linspace(
+                max((band - 1) * spacing, cells_data.df), (band + 1) * spacing, 1001
+            )
+            assert 0.5 * self.steep(grid).min() < value < 0.5 * self.steep(grid).max()
+        assert all(a > b for a, b in zip(values[:-1], values[1:], strict=True))
+
+        def linear(f):
+            return 1e-36 * (1.0 + 2.0 * f)
+
+        averaged = Covariance.from_psd(cells_data, linear).A
+        for band in range(1, self.ROWS):
+            np.testing.assert_allclose(
+                averaged[band], 0.5 * linear(band * spacing), rtol=1e-9
+            )
+        # A PSD vanishing at every band centre averages to half its peak (the
+        # Meyer window's partition of unity); a centre evaluation would give 0.
+        notched = Covariance.from_psd(
+            cells_data, lambda f: 1e-36 * np.sin(np.pi * f / spacing) ** 2
+        ).A
+        np.testing.assert_allclose(notched[1:], 0.25e-36, rtol=1e-12)
+        # A PSD written for one-dimensional input works here too.
+        flat = Covariance.from_psd(cells_data, lambda f: np.full(len(f), 2e-36))
+        np.testing.assert_allclose(flat.A, 1e-36, rtol=1e-12)
+
+    @pytest.mark.parametrize("domain", ["time", "frequency", "wdm"])
+    def test_a_white_psd_matches_white_noise(self, domain):
+        data = self.on(domain)
+        variance = 1.3e-36
+        covariance = Covariance.from_psd(data, 2 * variance / data.fs)
+        expected = white_covariance(data, variance)
+        np.testing.assert_allclose(covariance.blocks, expected.blocks, rtol=1e-12)
+        # A callable returning one number broadcasts like the number itself.
+        constant = Covariance.from_psd(data, lambda f: 2 * variance / data.fs)
+        np.testing.assert_array_equal(constant.blocks, covariance.blocks)
+
+    def test_a_translated_frequency_covariance_is_the_wdm_one(self):
+        spectrum = self.on("frequency")
+        rows = {"num_frequency_divisions": self.ROWS}
+        translated = transform(
+            Covariance.from_psd(spectrum, self.coloured), "wdm", **rows
+        )
+        direct = Covariance.from_psd(transform(spectrum, "wdm", **rows), self.coloured)
+        assert translated.grid == direct.grid
+        np.testing.assert_allclose(translated.blocks, direct.blocks, rtol=1e-12)
+
+    def test_per_channel_psds(self):
+        spectrum = self.on("frequency")
+        covariance = Covariance.from_psd(spectrum, {"A": 2e-36, "E": lambda f: 4e-36})
+        np.testing.assert_allclose(covariance.E, 2 * covariance.A, rtol=1e-12)
+        with pytest.raises(ValueError, match=r"no entry for channels \['E'\]"):
+            Covariance.from_psd(spectrum, {"A": 2e-36})
+
+    @pytest.mark.parametrize(
+        ("domain", "psd", "match"),
+        [
+            ("frequency", lambda f: np.nan, "finite and non-negative"),
+            ("frequency", -1e-36, "finite and non-negative"),
+            ("frequency", 0.0, "non-positive variance"),
+            ("frequency", lambda f: np.ones(3), "returned shape"),
+            ("wdm", 0.0, "non-positive variance"),
+            ("time", coloured, "frequency or WDM grid"),
+            # One part in a million across the band is still coloured.
+            ("time", lambda f: 1e-36 * (1.0 + 2e-6 * f), "frequency or WDM grid"),
+        ],
+    )
+    def test_a_psd_that_gives_no_covariance_is_refused(self, domain, psd, match):
+        with pytest.raises(ValueError, match=match):
+            Covariance.from_psd(self.on(domain), psd)
+
+    @pytest.mark.parametrize(("rows", "ratio"), [(64, 59.3), (128, 1.51)])
+    def test_the_readme_band_width_figures(self, rows, ratio):
+        """A red PSD (f^-2 corner at 1 mHz, a day at 0.4 Hz) sent through the
+        home grid and back reaches a frequency-grid block this much too large
+        at 1 mHz (README, Known limitations)."""
+        data = make_observed(
+            np.random.default_rng(0),
+            num_time_samples=34560,
+            channel_names=("A",),
+            sample_rate_hz=0.4,
+        )
+        spectrum = transform(data, "frequency")
+        exact = Covariance.from_psd(spectrum, self.coloured)
+        home = transform(exact, "wdm", num_frequency_divisions=rows)
+        back = transform(home, "frequency")
+        k = round(1e-3 / spectrum.df)
+        assert back.A[k].real / exact.A[k].real == pytest.approx(ratio, rel=0.01)

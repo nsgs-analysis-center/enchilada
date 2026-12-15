@@ -91,9 +91,6 @@ source-include = [
     "examples/**/*.py",
     "examples/**/*.ipynb",
     "examples/**/*.txt",
-    "forge/**/*.py",
-    "forge/**/*.ipynb",
-    "forge/**/*.md",
     "docs/**/*.svg",
     "benchmarks/**/*.py",
     ".github/workflows/*.yml",
@@ -128,7 +125,7 @@ fail_under = 95
 
 [tool.ruff]
 line-length = 88
-src = ["src", "tests", "examples", "benchmarks", "forge"]
+src = ["src", "tests", "examples", "benchmarks"]
 
 [tool.ruff.lint]
 select = ["E4", "E5", "E7", "E9", "F", "I", "B", "UP"]  # E5 = line length

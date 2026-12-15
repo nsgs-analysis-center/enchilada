@@ -321,7 +321,7 @@ wheel.add(FixedNoiseBlock("instrument", noise))
 
 A campaign has no covariance until a noise block publishes one at
 registration; `wheel.covariance` is `None` before that and the sum over every
-noise block after. `Covariance.like(data, pairs)` is the one classmethod: it
+noise block after. `Covariance.like(data, pairs)` builds one from arrays: it
 takes the `L1Data` whose grid and channel order the covariance adopts and a
 mapping from channel names (`"A"`), concatenated pairs (`"AE"`) or
 `(first, second)` tuples to arrays of the data's channel shape. Every channel's
@@ -330,17 +330,21 @@ raise `ValueError`.
 
 A covariance holds variances in the squared units of the data's coordinates on
 its grid: `x_n**2` in time, `(dt * rfft(x))**2` in frequency, squared WDM
-coefficients in WDM. The package converts neither to nor from a one-sided PSD;
-that is a noise block's business. The one convention a block needs follows from
+coefficients in WDM. The convention follows from
 `X = dt * rfft(x)`: stationary noise with one-sided PSD `S` has bin variance
 `C_k = (Tobs / 2) S(f_k)` at every rfft bin, `f = 0` and Nyquist included, with
 `Tobs = N / fs`. White noise of variance `sigma**2` per sample therefore has
 `C_k = N * dt**2 * sigma**2` at every bin and `dt * sigma**2` at every WDM
-cell. A block that
-evaluates a PSD model at `f = np.fft.rfftfreq(spectrum.N, spectrum.dt)` builds
-its covariance with
-`Covariance.like(spectrum, {ch: spectrum.Tobs / 2 * model.psd(f) for ch in spectrum.channel_names})`
-and reads a channel's bin variances back with `noise.pair("A", "A")`.
+cell. `noise.pair("A", "A")` reads a channel's variances back.
+
+`Covariance.from_psd(data, psd)` builds a diagonal covariance on `data`'s grid
+from a one-sided PSD, channels independent: `psd` is a callable of frequencies
+in Hz, a number for white noise, or a mapping from channel name to either. A
+frequency bin gets `(Tobs / 2) S(f)` and a WDM cell `S / 2` averaged across its
+band (`domania.wdm_covariance`). The time grid holds one variance per sample,
+`S fs / 2`, so it takes only a white PSD. `S` is evaluated at `max(f, df)`, so
+DC takes the first bin's value. The result ignores spectral leakage, which
+matters for a steep spectrum on an untapered window.
 
 Signal blocks and noise blocks implement the same `Block` protocol; the block's
 `role` attribute says which one it is. A noise block publishes its
@@ -498,14 +502,22 @@ its `covariance`. The random seed configures the test campaign and also drives
 validate its prior, likelihood, and sampler; see the conjugate example in
 `examples/toy_fit.py`.
 
-### Forging a new block
+### A frequency-grid block to copy
 
-The [`forge/`](forge/README.md) folder is a workbench for this: a skeleton
-`ForgeBlock` with its methods marked `# EDIT`, a `data.py` that loads a
-window of a simulated Mojito-layout L1 file onto the block's grid and builds
-an analytic-PSD `Covariance` there, and two notebooks that exercise the block
-by hand, run `check_block` and run a short campaign. Copy the folder once per
-block; its README has the steps and the caveats.
+`FrequencySineBlock` in
+[`examples/frequency_block.py`](examples/frequency_block.py) is a sinusoid on
+the frequency grid with the Whittle likelihood and an exact conjugate draw; copy
+it as a template for a frequency-grid block (the file's docstring says what to
+replace). The example builds its noise with `Covariance.from_psd` and registers
+it in a `FixedNoiseBlock`; for an analytic PSD, pass a callable instead of the
+white level (a coloured PSD reaches the block averaged over home-grid bands; see
+[Known limitations](#known-limitations)).
+[`examples/load_mojito.py`](examples/load_mojito.py) and `fit_window` in
+[`examples/mojito_wdm_wheel.py`](examples/mojito_wdm_wheel.py) load a Mojito
+window and size it for a WDM grid. The GB example's `FixedLISANoise().psd` is a
+TDI 1.5 sensitivity while Mojito channels are TDI 2.0 (for equal arms, multiply
+the PSD by `4 sin²(4π f L / c)`); check any PSD against the simulation's noise
+model, since posterior widths mean little until it matches.
 
 ## Campaign output
 
@@ -977,11 +989,14 @@ new Nyquist frequency and stopband edge at the new Nyquist (about
 `ceil(N / factor)` samples at `fs / factor` and the same `start_time_gps`,
 because output sample `k` sits at input sample `k * factor`. The first and
 last `enchilada.resample.edge_samples(factor)` output samples (40) carry
-the filter's edge transient; nothing is trimmed. The DDPC's own 0.4 Hz bricks
-start 50.5 s after the 4 Hz data, so decimated output does not line up sample
-for sample with them. Decimating 2^24 samples by 10 takes about 2.7 s with a
-55 MB peak allocation, so one full 252-million-sample Mojito channel takes
-about 40 s; the one-day example runs in well under a second. See
+the filter's edge transient; nothing is trimmed. Above the passband edge the
+filter rolls the noise off, so a covariance built from the native noise's PSD
+overstates the cells there (conservative) and a white time-grid variance by
+about 13 %. The DDPC's own 0.4 Hz bricks start 50.5 s after the 4 Hz data, so
+decimated output does not line up sample for sample with them. Decimating 2^24
+samples by 10 takes about 2.7 s with a 55 MB peak allocation, so one full
+252-million-sample Mojito channel takes about 40 s; the one-day example runs
+in well under a second. See
 [`examples/load_mojito.py`](examples/load_mojito.py).
 
 ### Fitting a window to a WDM grid
@@ -1014,8 +1029,8 @@ uv sync --extra numeric-orbits   # dev group (pytest, pytest-cov, ruff, mypy)
 uv run --no-sync pytest                    # full suite, incl. examples, orbit and Mojito loaders
 uv run --no-sync pytest --cov --cov-report=term-missing   # coverage (gate: 95%)
 uv run --no-sync mypy                      # enchilada ships py.typed; keep it honest
-uv run --no-sync ruff check src tests examples benchmarks forge
-uv run --no-sync ruff format --check src tests examples benchmarks forge   # CI gates on this too
+uv run --no-sync ruff check src tests examples benchmarks
+uv run --no-sync ruff format --check src tests examples benchmarks   # CI gates on this too
 ```
 
 CI runs lint, formatting, mypy, the suite behind a 95% coverage gate, artifact
@@ -1055,9 +1070,9 @@ oversights:
   home-grid bands of width fs / (2 · num_frequency_divisions), so the row count
   sets how coarsely a coloured PSD reaches it: a PSD with an f⁻² corner at 1 mHz
   reaches a frequency-grid block 59 times too large at 1 mHz with 64 rows at
-  0.4 Hz (1.5 times with 128; see the [forge README](forge/README.md)). Choose
-  the rows for the narrowest spectral feature such a block must see; white noise
-  is exact at any row count.
+  0.4 Hz (bands 3.125 mHz wide), and 1.5 times with 128. Choose the rows for
+  the narrowest spectral feature such a block must see; white noise is exact
+  at any row count.
 - **No restart.** The campaign output records every block's parameters per
   step, not the blocks' sampler states or the Wheel RNG, so a campaign cannot
   resume from it and `Wheel(output_path=...)` refuses an existing path.

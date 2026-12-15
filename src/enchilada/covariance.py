@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Any
 
+import domania
 import numpy as np
 
 from enchilada.domains import Grid
@@ -21,6 +22,9 @@ AET_FROM_XYZ = np.array(
 """Rows A, E, T from columns X, Y, Z: the orthonormal LDC combination."""
 
 BASES = {"XYZ": ("X", "Y", "Z"), "AET": ("A", "E", "T")}
+
+PSD = Callable[[np.ndarray], Any] | float
+"""A one-sided PSD: a callable of frequencies in Hz, or one number (white)."""
 
 
 def split_pair_name(
@@ -78,6 +82,56 @@ def _restore(
     object.__setattr__(restored, "channel_names", channel_names)
     object.__setattr__(restored, "grid", grid)
     return restored
+
+
+def _psd_variance(data: "L1Data", psd: PSD, name: str) -> np.ndarray:
+    """One channel's variance on ``data``'s grid from a one-sided PSD."""
+
+    def evaluate(frequencies_hz: np.ndarray) -> np.ndarray:
+        floored = np.maximum(frequencies_hz, data.df)
+        values = np.asarray(psd(floored) if callable(psd) else psd, dtype=float)
+        try:
+            values = np.broadcast_to(values, floored.shape)
+        except ValueError:
+            raise ValueError(
+                f"psd for channel {name!r} returned shape {values.shape} for "
+                f"frequencies of shape {floored.shape}"
+            ) from None
+        if not np.isfinite(values).all() or (values < 0).any():
+            raise ValueError(
+                f"psd for channel {name!r} must be finite and non-negative"
+            )
+        return values
+
+    if data.data_domain == "wdm":
+        assert data.wdm_grid is not None
+        rows, columns = data.wdm_grid.array_shape
+        variance = domania.wdm_covariance(
+            # domania passes 3-D frequencies; a PSD may expect 1-D input.
+            lambda f, t: evaluate(f.ravel()).reshape(f.shape)[None, None],
+            Nf=rows,
+            Nt=columns,
+            dt=data.dt,
+        )[0, 0]
+    else:
+        values = evaluate(np.fft.rfftfreq(data.N, data.dt))
+        if data.data_domain == "frequency":
+            variance = 0.5 * data.Tobs * values
+        elif np.allclose(values, values[0], rtol=1e-9, atol=0.0):
+            variance = np.full(data.N, 0.5 * values[0] * data.fs)
+        else:
+            raise ValueError(
+                f"psd for channel {name!r} is not white: the time grid holds one "
+                "variance per sample, so a coloured PSD needs the frequency or "
+                "WDM grid"
+            )
+    variance = np.array(variance, dtype=float)
+    if (variance <= 0).any():
+        raise ValueError(
+            f"psd for channel {name!r} gives a non-positive variance on the "
+            f"{data.data_domain} grid"
+        )
+    return variance
 
 
 @dataclass(frozen=True, eq=False)
@@ -236,6 +290,35 @@ class Covariance:
             blocks[i, j] = array
             blocks[j, i] = np.conj(array)
         return cls(blocks, channel_names=channels, grid=grid)
+
+    @classmethod
+    def from_psd(cls, data: "L1Data", psd: PSD | Mapping[str, PSD]) -> "Covariance":
+        """A covariance on ``data``'s grid from a one-sided PSD, channels independent.
+
+        ``psd`` is one PSD for every channel or a mapping from channel name to
+        PSD. A frequency bin's variance is ``(Tobs / 2) S(f)``. A WDM cell's is
+        ``S / 2`` averaged across its band with the WDM window's weights
+        (``domania.wdm_covariance``), so notches and steep walls are handled;
+        row 0 holds DC in its even columns and Nyquist in its odd ones. ``S`` is
+        evaluated at ``max(f, df)``, so DC takes the first bin's value. The time
+        grid holds one variance per sample, ``S fs / 2``, so it takes only a
+        white PSD.
+        """
+        channels = tuple(data.channel_names)
+        if isinstance(psd, Mapping):
+            missing = [name for name in channels if name not in psd]
+            if missing:
+                raise ValueError(f"psd has no entry for channels {missing}")
+            per_channel = {name: psd[name] for name in channels}
+        else:
+            per_channel = dict.fromkeys(channels, psd)
+        return cls.like(
+            data,
+            {
+                name: _psd_variance(data, value, name)
+                for name, value in per_channel.items()
+            },
+        )
 
     @staticmethod
     def _resolved_key(key: object, channels: tuple[str, ...]) -> tuple[str, str]:
