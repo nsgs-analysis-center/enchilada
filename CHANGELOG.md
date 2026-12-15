@@ -243,6 +243,14 @@ All notable changes to enchilada are documented here. The format follows
   `C = (Tobs / 2) S(f)` under `X = dt * rfft(x)` and read them with `pair`.
 - `L1Data` now rejects a bool or non-real `sample_rate_hz` with `TypeError` at
   construction, matching `Grid`.
+- `L1Data` checks its channel arrays with the Wheel's own `check_on_grid`, and
+  `Grid`, `WDMGrid`, `resolve_wdm_grid` and `L1Data` share one positive-integer
+  rule and one sample-rate rule. Some refusal messages are reworded. Data with
+  more than one fault may report a different fault first: an integer channel
+  beside a wrong-length one now raises `ValueError` for the length instead of
+  `TypeError` for the dtype.
+- `check_block` checks a rebuilt state with the Wheel's own check on a
+  returned state, so its refusals name the broken rule (role, channels, grid).
 
 ### Fixed
 

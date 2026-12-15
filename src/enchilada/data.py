@@ -1,4 +1,3 @@
-import numbers
 import os
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
@@ -11,9 +10,9 @@ import pandas as pd
 
 from enchilada._l2_format import _grid_from_json, _read_block, _read_json
 from enchilada._sum_tree import NoiseSum, SignalSum
-from enchilada.block_state import BlockState, check_on_grid, check_rfft_endpoints
+from enchilada.block_state import BlockState, check_on_grid
 from enchilada.block_tridiagonal import AnyCovariance
-from enchilada.domains import DOMAINS, Grid, WDMGrid, check_wdm_coefficients
+from enchilada.domains import DOMAINS, Grid, WDMGrid, _positive_integer, _sample_rate
 from enchilada.orbits import Orbit
 
 if TYPE_CHECKING:  # block.py imports this module
@@ -139,14 +138,7 @@ class L1Data:
 
     def _validate_conventions(self) -> None:
         """Scalar run settings: rates, epoch, and convention strings."""
-        rate = self.sample_rate_hz
-        if isinstance(rate, bool) or not isinstance(rate, numbers.Real):
-            raise TypeError(f"sample_rate_hz must be a real number, got {rate!r}")
-        if not np.isfinite(self.sample_rate_hz) or self.sample_rate_hz <= 0:
-            raise ValueError(
-                f"sample_rate_hz must be a positive finite number in Hz, "
-                f"got {self.sample_rate_hz!r}"
-            )
+        _sample_rate(self.sample_rate_hz)
         if not np.isfinite(self.start_time_gps):
             raise ValueError(
                 f"start_time_gps must be a finite number of seconds, "
@@ -241,15 +233,7 @@ class L1Data:
                     f"Pass the number of time-domain samples the spectrum came "
                     f"from."
                 )
-        if (
-            not isinstance(self.num_time_samples, (int, np.integer))
-            or isinstance(self.num_time_samples, bool)  # True would pass as 1
-            or self.num_time_samples <= 0
-        ):
-            raise ValueError(
-                f"num_time_samples must be a positive integer, "
-                f"got {self.num_time_samples!r}"
-            )
+        _positive_integer(self.num_time_samples, "num_time_samples")
         if (
             self.wdm_grid is not None
             and self.num_time_samples != self.wdm_grid.num_time_samples
@@ -260,55 +244,26 @@ class L1Data:
 
     def _validate_channel_data_lengths(self) -> None:
         """Check each array's length and dtype against the data domain's grid."""
-        if self.data_domain == "wdm":
-            assert self.wdm_grid is not None
-            check_wdm_coefficients(self.channel_data, self.wdm_grid, "channel_data")
-            return
-        expected = (
-            self.num_time_samples
-            if self.data_domain == "time"
-            else self.num_time_samples // 2 + 1
+        check_on_grid(
+            self.channel_data,
+            channel_names=self.channel_names,
+            num_time_samples=self.num_time_samples,
+            data_domain=self.data_domain,
+            context_label="channel_data",
+            wdm_grid=self.wdm_grid,
         )
         for ch in self.channel_names:
-            arr = self.channel_data[ch]
-            if arr.shape[0] != expected:
-                raise ValueError(
-                    f"channel_data[{ch!r}] has length {arr.shape[0]}, "
-                    f"expected {expected} for data_domain={self.data_domain!r} "
-                    f"with num_time_samples={self.num_time_samples} "
-                    f"(num_time_samples always counts time-domain samples; "
-                    f"frequency-domain "
-                    f"arrays live on the rfft grid of length num_time_samples // 2 + 1)"
-                )
-            if self.data_domain == "time" and np.iscomplexobj(arr):
-                raise TypeError(
-                    f"channel_data[{ch!r}] is complex but data_domain='time'; "
-                    f"time-domain TDI is real (did you mean data_domain='frequency'?)"
-                )
-            if self.data_domain == "frequency" and not np.iscomplexobj(arr):
-                raise TypeError(
-                    f"channel_data[{ch!r}] is real but data_domain='frequency'; "
-                    f"a one-sided spectrum is complex. Accepting a real array "
-                    f"here would let "
-                    f"a block return `spectrum.real` and be silently credited "
-                    f"with the whole imaginary part as its model."
-                )
             # dtype is part of the contract too: integer or object arrays would
             # otherwise be accepted here and then fail deep inside the Wheel's
             # ledger arithmetic with a raw numpy casting error.
-            if not np.issubdtype(arr.dtype, np.inexact):
+            dtype = self.channel_data[ch].dtype
+            if not np.issubdtype(dtype, np.inexact):
                 raise TypeError(
-                    f"channel_data[{ch!r}] has dtype {arr.dtype}; "
+                    f"channel_data[{ch!r}] has dtype {dtype}; "
                     f"TDI must be floating or complex (an integer or object array "
                     f"cannot carry a residual "
                     f"-- convert with .astype(float) first)"
                 )
-        if self.data_domain == "frequency":
-            check_rfft_endpoints(
-                self.channel_data,
-                num_time_samples=self.num_time_samples,
-                context_label="channel_data",
-            )
 
     def _validate_orbit_span(self) -> None:
         """Check that a tabulated orbit (one exposing time_range_gps) covers the data

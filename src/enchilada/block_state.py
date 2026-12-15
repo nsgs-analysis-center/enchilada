@@ -113,9 +113,10 @@ def check_on_grid(
 ) -> None:
     """Require `template` to match the supplied channel names and grid.
 
-    Shared by `L1Data.block_state` (so a block fails where it builds a bad
-    signal) and the Wheel (so it fails on return even for a BlockState built
-    by hand). `context_label` names the thing being checked in the message.
+    Shared by `L1Data` (its own channels), `L1Data.block_state` (so a block
+    fails where it builds a bad signal) and the Wheel (so it fails on return
+    even for a BlockState built by hand). `context_label` names the thing being
+    checked in the message.
     """
     if set(template) != set(channel_names):
         missing = sorted(set(channel_names) - set(template))

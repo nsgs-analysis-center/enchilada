@@ -4,18 +4,17 @@ import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
 from enchilada._l2_format import STORED_DTYPES
-from enchilada.block import Block
-from enchilada.block_state import BlockState, check_on_grid
+from enchilada.block import Block, Role
+from enchilada.block_state import BlockState
 from enchilada.block_tridiagonal import AnyCovariance, BlockTridiagonalCovariance
 from enchilada.data import L1Data
-from enchilada.domains import Grid
-from enchilada.translation import _state_on_grid, transform
-from enchilada.wheel import Wheel
+from enchilada.translation import transform
+from enchilada.wheel import Wheel, _checked_state
 
 
 class EchoBlock:
@@ -122,30 +121,18 @@ def _as_read_back(parameters: dict[str, Any]) -> dict[str, Any]:
 
 
 def _check_round_trip(
-    block: Block, entry: BlockState, reference: L1Data, home_grid: Grid, where: str
+    block: Block, entry: BlockState, reference: L1Data, home: L1Data, where: str
 ) -> None:
     """Rebuild `entry` from its parameters on `reference` and compare the two.
 
-    The ledger keeps a template on the home grid, so the rebuilt one is moved
-    there first, as the Wheel moves a published template; a covariance stays on
+    The rebuild passes the Wheel's own check on a returned state, which moves
+    its template to the home grid as the ledger keeps it; a covariance stays on
     the grid it was published on in both.
     """
-    rebuilt = block.state_from_parameters(_as_read_back(entry.parameters), reference)
-    if not isinstance(rebuilt, BlockState):
-        raise TypeError(
-            f"{block.name}.state_from_parameters must return a BlockState, got "
-            f"{type(rebuilt).__name__}"
-        )
-    if rebuilt.template is not None:
-        check_on_grid(
-            rebuilt.template,
-            channel_names=reference.channel_names,
-            num_time_samples=reference.num_time_samples,
-            data_domain=reference.data_domain,
-            wdm_grid=reference.wdm_grid,
-            context_label=f"{block.name}.state_from_parameters at {where}: template",
-        )
-        rebuilt = _state_on_grid(rebuilt, home_grid, reference_data=reference)
+    returned = block.state_from_parameters(_as_read_back(entry.parameters), reference)
+    label = f"{block.name}.state_from_parameters at {where}"
+    role = cast("Role", block.role)
+    rebuilt, _ = _checked_state(returned, label, block.name, role, reference.grid, home)
     published, again = entry.template or {}, rebuilt.template or {}
     if set(published) != set(again):
         raise ValueError(
@@ -161,38 +148,23 @@ def _check_round_trip(
                 "parameters must determine the template"
             )
     noise, noise_again = entry.covariance, rebuilt.covariance
+    if noise is None or noise_again is None:  # the role allows both or neither
+        return
     prefix = (
         f"{block.name}.state_from_parameters does not reproduce the published "
         f"covariance at {where}"
     )
-    if noise is None and noise_again is not None:
+    if isinstance(noise_again, BlockTridiagonalCovariance) != isinstance(
+        noise, BlockTridiagonalCovariance
+    ):
         raise ValueError(
-            f"{prefix}: the rebuild has one but the published state has none"
+            f"{prefix}: the rebuild is a {type(noise_again).__name__}, the "
+            f"published covariance a {type(noise).__name__}"
         )
-    if noise is not None:
-        if noise_again is None:
-            raise ValueError(f"{prefix}: the rebuild has none")
-        if noise_again.channel_names != noise.channel_names:
-            raise ValueError(
-                f"{prefix}: channels {noise_again.channel_names} differ from the "
-                f"published {noise.channel_names}"
-            )
-        if noise_again.grid != noise.grid:
-            raise ValueError(
-                f"{prefix}: grid {noise_again.grid} differs from the published "
-                f"{noise.grid}"
-            )
-        if isinstance(noise_again, BlockTridiagonalCovariance) != isinstance(
-            noise, BlockTridiagonalCovariance
-        ):
-            raise ValueError(
-                f"{prefix}: the rebuild is a {type(noise_again).__name__}, the "
-                f"published covariance a {type(noise).__name__}"
-            )
-        if not _covariance_close(
-            noise_again.to_diagonal().blocks, noise.to_diagonal().blocks
-        ):
-            raise ValueError(f"{prefix}: parameters must determine the covariance")
+    if not _covariance_close(
+        noise_again.to_diagonal().blocks, noise.to_diagonal().blocks
+    ):
+        raise ValueError(f"{prefix}: parameters must determine the covariance")
 
 
 def check_block(
@@ -284,17 +256,17 @@ def check_block(
         ) as wheel,
     ):
         reference = _zeroed(observed_data)
-        home_grid = wheel.home_grid
+        home = wheel._home_data
         for noise_block in noise_blocks:
             wheel.add(block_to_register=noise_block, **grid_options)
         wheel.add(block_to_register=block_under_test, **grid_options)
         first_entry = wheel.ledger[block_under_test.name]
-        _check_round_trip(block_under_test, first_entry, reference, home_grid, "step 0")
+        _check_round_trip(block_under_test, first_entry, reference, home, "step 0")
 
         def verify(cycle_index: int, campaign: Wheel) -> None:
             entry = campaign.ledger[block_under_test.name]
             _check_round_trip(
-                block_under_test, entry, reference, home_grid, f"step {cycle_index + 1}"
+                block_under_test, entry, reference, home, f"step {cycle_index + 1}"
             )
 
         wheel.run(num_cycles=num_cycles, on_cycle_complete=verify)
@@ -303,6 +275,6 @@ def check_block(
                 block_under_test,
                 first_entry,
                 reference,
-                home_grid,
+                home,
                 f"step 0, rebuilt again after {num_cycles} cycles",
             )

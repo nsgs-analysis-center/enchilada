@@ -9,15 +9,26 @@ DOMAINS = ("time", "frequency", "wdm")
 """Valid values for a data domain."""
 
 
-def _positive_even_integer(value: int, name: str) -> int:
+def _positive_integer(value: int, name: str, *, even: bool = False) -> int:
     if (
         not isinstance(value, (int, np.integer))
         or isinstance(value, bool)
         or value <= 0
-        or value % 2
+        or (even and value % 2)
     ):
-        raise ValueError(f"{name} must be a positive even integer, got {value!r}")
+        kind = "even integer" if even else "integer"
+        raise ValueError(f"{name} must be a positive {kind}, got {value!r}")
     return int(value)
+
+
+def _sample_rate(rate: float) -> float:
+    if isinstance(rate, bool) or not isinstance(rate, numbers.Real):
+        raise TypeError(f"sample_rate_hz must be a real number, got {rate!r}")
+    if not np.isfinite(rate) or rate <= 0:
+        raise ValueError(
+            f"sample_rate_hz must be a positive finite number in Hz, got {rate!r}"
+        )
+    return float(rate)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -38,9 +49,8 @@ class WDMGrid:
 
     def __post_init__(self) -> None:
         for name in ("num_frequency_divisions", "num_time_divisions"):
-            object.__setattr__(
-                self, name, _positive_even_integer(getattr(self, name), name)
-            )
+            value = _positive_integer(getattr(self, name), name, even=True)
+            object.__setattr__(self, name, value)
 
     @property
     def array_shape(self) -> tuple[int, int]:
@@ -86,24 +96,9 @@ class Grid:
             raise ValueError(
                 f"data_domain must be one of {DOMAINS}, got {self.data_domain!r}"
             )
-        count = self.num_time_samples
-        if (
-            not isinstance(count, (int, np.integer))
-            or isinstance(count, bool)
-            or count <= 0
-        ):
-            raise ValueError(
-                f"num_time_samples must be a positive integer, got {count!r}"
-            )
-        object.__setattr__(self, "num_time_samples", int(count))
-        rate = self.sample_rate_hz
-        if isinstance(rate, bool) or not isinstance(rate, numbers.Real):
-            raise TypeError(f"sample_rate_hz must be a real number, got {rate!r}")
-        if not np.isfinite(rate) or rate <= 0:
-            raise ValueError(
-                f"sample_rate_hz must be positive and finite, got {rate!r}"
-            )
-        object.__setattr__(self, "sample_rate_hz", float(rate))
+        count = _positive_integer(self.num_time_samples, "num_time_samples")
+        object.__setattr__(self, "num_time_samples", count)
+        object.__setattr__(self, "sample_rate_hz", _sample_rate(self.sample_rate_hz))
         if self.data_domain == "wdm":
             if not isinstance(self.wdm_grid, WDMGrid):
                 raise TypeError("wdm_grid must be a WDMGrid when data_domain='wdm'")
@@ -152,24 +147,18 @@ def resolve_wdm_grid(
     ``num_time_samples``. Inferred counts obey the same positive-even contract
     as explicit counts.
     """
-    if (
-        not isinstance(num_time_samples, (int, np.integer))
-        or isinstance(num_time_samples, bool)
-        or num_time_samples <= 0
-    ):
-        raise ValueError("num_time_samples must be a positive integer")
-    num_time_samples = int(num_time_samples)
+    num_time_samples = _positive_integer(num_time_samples, "num_time_samples")
     if num_frequency_divisions is None and num_time_divisions is None:
         raise ValueError(
             "supply num_frequency_divisions or num_time_divisions for the WDM grid"
         )
     if num_frequency_divisions is not None:
-        num_frequency_divisions = _positive_even_integer(
-            num_frequency_divisions, "num_frequency_divisions"
+        num_frequency_divisions = _positive_integer(
+            num_frequency_divisions, "num_frequency_divisions", even=True
         )
     if num_time_divisions is not None:
-        num_time_divisions = _positive_even_integer(
-            num_time_divisions, "num_time_divisions"
+        num_time_divisions = _positive_integer(
+            num_time_divisions, "num_time_divisions", even=True
         )
     if num_frequency_divisions is None:
         assert num_time_divisions is not None

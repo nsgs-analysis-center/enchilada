@@ -284,7 +284,7 @@ class TestRoundTrip:
                 return {}
 
         with pytest.raises(
-            TypeError, match="state_from_parameters must return a BlockState"
+            TypeError, match="state_from_parameters at step 0 must return a BlockState"
         ):
             check_block(Wrong("wrong"), observed, num_frequency_divisions=8)
 
@@ -423,7 +423,7 @@ class TestRoundTrip:
             def state_from_parameters(self, parameters, reference_data):
                 return BlockState()
 
-        with pytest.raises(ValueError, match="the rebuild has none"):
+        with pytest.raises(ValueError, match="must return a covariance because"):
             check_block(NoCovariance("noise", 1.0), observed, num_frequency_divisions=8)
 
     def test_a_rebuilt_template_off_the_grid_is_caught(self, observed):
@@ -478,7 +478,7 @@ class TestRoundTripCovarianceBranches:
                 ).with_covariance(white_covariance(reference_data, 1.0))
 
         with pytest.raises(
-            ValueError, match="the rebuild has one but the published state has none"
+            ValueError, match="returned a covariance but .* declares role 'signal'"
         ):
             check_block(Extra(), observed, num_frequency_divisions=8)
 
@@ -489,7 +489,9 @@ class TestRoundTripCovarianceBranches:
             def state_from_parameters(self, parameters, reference_data):
                 return BlockState().with_covariance(white_covariance(two, self.level))
 
-        with pytest.raises(ValueError, match=r"channels \('A', 'E'\) differ"):
+        with pytest.raises(
+            ValueError, match=r"channel_names \('A', 'E'\) do not match"
+        ):
             check_block(TwoChannels("noise", 1.0), observed, num_frequency_divisions=8)
 
     def test_a_rebuilt_covariance_on_another_grid(self, observed):
@@ -501,7 +503,7 @@ class TestRoundTripCovarianceBranches:
                     white_covariance(spectral, self.level)
                 )
 
-        with pytest.raises(ValueError, match="grid .* differs from the published"):
+        with pytest.raises(ValueError, match="the block is registered on grid"):
             check_block(OtherGrid("noise", 1.0), observed, num_frequency_divisions=8)
 
     def test_a_rebuild_cannot_write_into_its_reference(self, observed):
