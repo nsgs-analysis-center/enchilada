@@ -1,6 +1,6 @@
 # enchilada
 
-[![CI](https://github.com/AaronDJohnson/enchilada/actions/workflows/ci.yml/badge.svg)](https://github.com/AaronDJohnson/enchilada/actions/workflows/ci.yml)
+[![CI](https://github.com/nsgs-analysis-center/enchilada/actions/workflows/ci.yml/badge.svg)](https://github.com/nsgs-analysis-center/enchilada/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 Blocked-Gibbs global-fit orchestration for LISA.
@@ -42,7 +42,7 @@ pip install enchilada      # or: uv add enchilada
 To work on enchilada itself, clone it and use [uv](https://docs.astral.sh/uv/):
 
 ```sh
-git clone https://github.com/AaronDJohnson/enchilada.git
+git clone https://github.com/nsgs-analysis-center/enchilada.git
 cd enchilada
 uv sync
 ```
@@ -120,16 +120,16 @@ wheel.residual()  # the running residual: observed minus every block's template
 assert ucb.state.num_sample_calls == 3
 ```
 
-[`examples/demo.ipynb`](https://github.com/AaronDJohnson/enchilada/blob/main/examples/demo.ipynb) is the same walkthrough with
+[`examples/demo.ipynb`](https://github.com/nsgs-analysis-center/enchilada/blob/main/examples/demo.ipynb) is the same walkthrough with
 commentary, plus the `L1Data` long/short name aliases (`Tobs`, `fs`, `dt`,
 ...), the typo catcher, and attaching a constellation ephemeris. For a real
 (toy) sampler — two conjugate-Gibbs source blocks plus a sampled
 white-noise block, converging to known truth — run
-[`examples/toy_fit.py`](https://github.com/AaronDJohnson/enchilada/blob/main/examples/toy_fit.py);
+[`examples/toy_fit.py`](https://github.com/nsgs-analysis-center/enchilada/blob/main/examples/toy_fit.py);
 its noise block models the whole noise, so it must be the campaign's only
 noise block. For two noise blocks whose covariances Wheel adds — a known floor
 from a `FixedNoiseBlock` plus a sampled excess — run
-[`examples/noise_floor.py`](https://github.com/AaronDJohnson/enchilada/blob/main/examples/noise_floor.py);
+[`examples/noise_floor.py`](https://github.com/nsgs-analysis-center/enchilada/blob/main/examples/noise_floor.py);
 its excess block assumes time-domain data with independent channels and needs
 the floor registered before it.
 
@@ -140,11 +140,11 @@ posterior, demonstrates continuation and domain selection, and adds a noise
 block using the same interface; that block models the whole noise, so it must
 be the campaign's only noise block.
 
-For a **real LISA source class**, [`examples/gb_block_eryn.ipynb`](https://github.com/AaronDJohnson/enchilada/blob/main/examples/gb_block_eryn.ipynb)
+For a **real LISA source class**, [`examples/gb_block_eryn.ipynb`](https://github.com/nsgs-analysis-center/enchilada/blob/main/examples/gb_block_eryn.ipynb)
 fits an injected galactic binary through the Wheel using GBGPU waveforms, an
 Eryn sampler with block-owned continuation state, and a fixed LISA noise PSD from LISA
 Analysis Tools. Everything that is *not* enchilada lives in
-[`examples/gb_model.py`](https://github.com/AaronDJohnson/enchilada/blob/main/examples/gb_model.py), so the notebook shows only the
+[`examples/gb_model.py`](https://github.com/nsgs-analysis-center/enchilada/blob/main/examples/gb_model.py), so the notebook shows only the
 enchilada touchpoints. That example needs an external LISA stack — none of it
 an enchilada dependency, so it is not exercised by CI:
 
@@ -166,7 +166,7 @@ Every piece of it ships wheels, so nothing compiles. But `gbgpu` and
 narrower than enchilada's own: **Python 3.12–3.13, on Linux or Apple-silicon
 macOS**. Intel macOS, Windows, and 3.14 have no wheels, and pip reports that as
 `No matching distribution found` rather than a build error — see the header of
-[`examples/requirements-gb.txt`](https://github.com/AaronDJohnson/enchilada/blob/main/examples/requirements-gb.txt)
+[`examples/requirements-gb.txt`](https://github.com/nsgs-analysis-center/enchilada/blob/main/examples/requirements-gb.txt)
 for the full matrix. Wheel availability and dependency resolution do not establish
 native GBGPU runtime validation. Its outputs are not committed; run it to populate them.
 
@@ -937,7 +937,7 @@ default to `("sc_position_1", "sc_position_2", "sc_position_3")`.
 `from_lisaorbits(lisaorbits_model, sample_times_gps, *,
 coordinate_frame="equatorial")` samples the external model through its
 `compute_position` method. See the module docstring in
-[`src/enchilada/orbits.py`](https://github.com/AaronDJohnson/enchilada/blob/main/src/enchilada/orbits.py) for frames and
+[`src/enchilada/orbits.py`](https://github.com/nsgs-analysis-center/enchilada/blob/main/src/enchilada/orbits.py) for frames and
 conventions.
 
 ## Loading Mojito L1 data
@@ -1055,10 +1055,11 @@ macOS, with core-only checks on each. A separate Python 3.12 job tests
 the core at its dependency floors (NumPy 2.1.0, SciPy 1.14.1, domania 3.0.0,
 h5py 3.12.1, pyarrow 18.0.0, pandas 2.2.3) without lisaorbits; another job
 resolves the numeric-orbit dependency floors (the `mojito` extra is kept only
-so `enchilada[mojito]` installs). Tag pushes matching `v*` run these gates
-before PyPI Trusted Publishing. Manual release dispatches build and validate
+so `enchilada[mojito]` installs). Tag pushes matching `v*` run these gates,
+Linux only, before PyPI Trusted Publishing from
+[nsgs-analysis-center/enchilada](https://github.com/nsgs-analysis-center/enchilada). Manual release dispatches build and validate
 artifacts without publishing, including on tags. See
-[CHANGELOG.md](https://github.com/AaronDJohnson/enchilada/blob/main/CHANGELOG.md) for release notes.
+[CHANGELOG.md](https://github.com/nsgs-analysis-center/enchilada/blob/main/CHANGELOG.md) for release notes.
 
 ## Known limitations
 

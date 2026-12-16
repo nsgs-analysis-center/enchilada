@@ -50,10 +50,10 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/AaronDJohnson/enchilada"
-Repository = "https://github.com/AaronDJohnson/enchilada"
-Changelog = "https://github.com/AaronDJohnson/enchilada/blob/main/CHANGELOG.md"
-Issues = "https://github.com/AaronDJohnson/enchilada/issues"
+Homepage = "https://github.com/nsgs-analysis-center/enchilada"
+Repository = "https://github.com/nsgs-analysis-center/enchilada"
+Changelog = "https://github.com/nsgs-analysis-center/enchilada/blob/main/CHANGELOG.md"
+Issues = "https://github.com/nsgs-analysis-center/enchilada/issues"
 
 [project.optional-dependencies]
 numeric-orbits = [

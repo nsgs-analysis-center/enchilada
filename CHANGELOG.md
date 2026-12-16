@@ -147,6 +147,11 @@ All notable changes to enchilada are documented here. The format follows
 
 ### Changed
 
+- Development moved to
+  [nsgs-analysis-center/enchilada](https://github.com/nsgs-analysis-center/enchilada);
+  the project URLs, README links and CI badge point there, and releases to
+  PyPI are published from it. The release gate runs on Linux only; macOS stays
+  in CI.
 - **Breaking:** every existing block must implement `state_from_parameters`;
   verify it with `check_block`. A block missing `role` or a method is refused
   with one message naming the five members: `a Block needs name, role
@@ -289,7 +294,9 @@ All notable changes to enchilada are documented here. The format follows
 - `check_block(initial_covariance=...)`: pass
   `noise_blocks=(FixedNoiseBlock(name, covariance),)` instead.
 
-## [0.3.0] — Unreleased
+## [0.3.0] — Never released
+
+These changes reached PyPI in 0.4.0.
 
 ### Added
 
