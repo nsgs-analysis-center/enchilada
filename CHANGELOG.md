@@ -254,7 +254,9 @@ All notable changes to enchilada are documented here. The format follows
 - Python 3.15 is supported. CI and the release gate run the full suite on
   Python 3.12 through 3.15 (3.14 and 3.15 added), and the core-only job
   covers 3.15. h5py has no 3.15 wheels yet, so on 3.15 it builds against
-  the HDF5 library, which must be installed first.
+  the HDF5 library, which must be installed first. CI and the release gate
+  pin uv 0.13.15 (from 0.12.1), so they test the released Python 3.15
+  rather than a beta.
 
 ### Fixed
 
